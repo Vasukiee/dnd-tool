@@ -73,15 +73,19 @@ SFONDO_LATO_MAX = 1920
 
 def ottimizza_sfondo(data, mime, lato_max=SFONDO_LATO_MAX):
     """Ridimensiona uno sfondo a `lato_max` px e lo restituisce come WebP
-    (o JPEG/WebP originale se già entro il limite). Le GIF animate diventano
-    immagini statiche (primo fotogramma). Ritorna (data, mime); se Pillow manca
-    o il file non è decodificabile, lascia i byte invariati."""
+    (o JPEG/WebP originale se già entro il limite). Le immagini animate restano
+    come sono: convertirle le fermerebbe al primo fotogramma, e ridimensionarle
+    sfocherebbe la pixel art (le scene "solo GIF" le mostrano a schermo intero).
+    Ritorna (data, mime); se Pillow manca o il file non è decodificabile,
+    lascia i byte invariati."""
     try:
         import io
         from PIL import Image
         img = Image.open(io.BytesIO(data))
         formato = (img.format or "").upper()
         animata = getattr(img, "is_animated", False)
+        if animata:
+            return data, mime
         if formato in ("JPEG", "WEBP") and not animata and max(img.size) <= lato_max:
             return data, mime
         img.seek(0)

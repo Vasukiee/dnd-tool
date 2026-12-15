@@ -401,6 +401,25 @@ def _lavagna_player(cronologia_attiva, scoperti_ids):
     return out
 
 
+def _spegni_hud_se_solo_gif(indagine_id, scena, stato, scene=None):
+    """Nelle scene "solo GIF" la player view mostra soltanto lo sfondo: lista,
+    orologio, alba e lavagna non partono proprio, così niente compare (né suona) per
+    errore. Il flag riguarda solo la scena in corso, come per l'orologio.
+    `scene` (db.get_scene_info) evita una query quando il polling l'ha già."""
+    if scene is not None:
+        solo = bool(scene["scene_gifs"].get(scena, {}).get("solo_gif"))
+    else:
+        solo = db.scena_e_solo_gif(indagine_id, scena)
+    stato["solo_gif"] = solo
+    if solo:
+        stato["punti_interesse"] = []
+        stato["orologio"] = None
+        # L'alba tingerebbe la GIF (e la sua sirena potrebbe suonare)
+        stato["alba"] = None
+        stato["lavagna"]["attiva"] = False
+    return stato
+
+
 def _nascosta_alla_giocatrice(indagine):
     """True se l'indagine non va mostrata a chi è in vista giocatrice:
     come per copioni e personaggi, conta il flag visibile_giocatrice."""
@@ -467,6 +486,7 @@ def indagini_editor(indagine_id):
     info_scene = db.get_scene_gifs(indagine_id)
     scene_location = {n: info["location_id"] for n, info in info_scene.items()}
     scene_lavagna = {n for n, info in info_scene.items() if info["lavagna"]}
+    scene_solo_gif = {n for n, info in info_scene.items() if info["solo_gif"]}
     # Anche le scene senza indizi (i buchi nella numerazione) vanno mostrate:
     # il copione può passarci con @scena e hanno comunque bisogno di un luogo.
     # Più una scena oltre l'ultima: di solito è lì che va la lavagna di fine sessione.
@@ -489,6 +509,7 @@ def indagini_editor(indagine_id):
         scene_location=scene_location,
         punti_extra=db.get_punti_extra(indagine_id),
         scene_lavagna=scene_lavagna,
+        scene_solo_gif=scene_solo_gif,
         scene_orologio=db.get_orologi_scene(indagine_id),
         scene_alba=db.get_scene_alba(indagine_id),
         locations=db.get_all_locations(),
@@ -504,6 +525,7 @@ def indagini_salva_scena_gif(indagine_id, numero_scena):
     db.set_scena_location(indagine_id, numero_scena, request.form.get("location_id", type=int))
     # Checkbox: se non è spuntata il browser non manda nulla.
     db.set_scena_lavagna(indagine_id, numero_scena, request.form.get("lavagna") == "1")
+    db.set_scena_solo_gif(indagine_id, numero_scena, request.form.get("solo_gif") == "1")
     soglia = request.form.get("orologio_soglia", type=int)
     db.set_scena_orologio(indagine_id, numero_scena, request.form.get("orologio") == "1",
                           soglia if soglia and soglia > 0 else None,
@@ -637,6 +659,7 @@ def indagini_live(indagine_id):
     nodi = _merge_sblocco_in_nodi(nodi, stati_sblocco)
     stati = _calcola_stati_nodi(nodi, collegamenti, stati_sblocco, scena_corrente=scena_corrente_val)
     cronologie = db.get_cronologie_indagine(indagine_id)
+    info_scene = db.get_scene_gifs(indagine_id)
     graph_data = _json_per_script({
         "nodi": nodi,
         "collegamenti": collegamenti,
@@ -651,7 +674,9 @@ def indagini_live(indagine_id):
         "alba": _alba(indagine_id, cronologia_attiva),
         # Le scene lavagna di solito non hanno indizi: senza questo elenco
         # "Avanza →" non ci arriverebbe mai. Vista solo master.
-        "scene_lavagna": sorted(n for n, info in db.get_scene_gifs(indagine_id).items() if info["lavagna"]),
+        "scene_lavagna": sorted(n for n, info in info_scene.items() if info["lavagna"]),
+        # Idem per le scene "solo GIF": il finale di solito è senza indizi.
+        "scene_solo_gif": sorted(n for n, info in info_scene.items() if info["solo_gif"]),
     })
     return render_template(
         "indagini_live.html",
@@ -840,7 +865,7 @@ def indagini_player(indagine_id):
     scoperti_ids = [nid for nid, stato in stati_sblocco.items() if stato.get("scoperto")]
     scene_gifs = _scene_gifs_display(indagine_id)
     scene_gifs_str = {str(k): v for k, v in scene_gifs.items()}
-    graph_data = _json_per_script({
+    graph_data = _json_per_script(_spegni_hud_se_solo_gif(indagine_id, scena_corrente_val, {
         "nodi": nodi,
         "collegamenti": collegamenti,
         "scoperti_ids": scoperti_ids,
@@ -851,7 +876,7 @@ def indagini_player(indagine_id):
         "orologio": orologio,
         "alba": alba,
         "lavagna": _lavagna_player(cronologia_attiva, scoperti_ids),
-    })
+    }))
     return render_template(
         "indagini_player.html",
         indagine=indagine,
@@ -889,7 +914,7 @@ def _stato_player(indagine_id):
     if not cronologia_attiva:
         nodi = db.get_nodi_indagine(indagine_id)
         prima_scena = _prima_scena_nodi(nodi)
-        return jsonify({
+        return jsonify(_spegni_hud_se_solo_gif(indagine_id, prima_scena, {
             "scoperti_ids": [],
             "scena_corrente": prima_scena,
             "sipario_aperto": False,
@@ -898,7 +923,7 @@ def _stato_player(indagine_id):
             "orologio": _orologio_player(indagine_id, nodi, {}, None, prima_scena),
             "alba": None,
             "lavagna": _lavagna_player(None, []),
-        })
+        }))
     nodi, stati_sblocco = db.get_nodi_con_stato(indagine_id, cronologia_attiva["id"])
     scene = db.get_scene_info(indagine_id, con_sfondi=True)
     scoperti_ids = [nodo_id for nodo_id, stato in stati_sblocco.items() if stato.get("scoperto")]
@@ -910,7 +935,7 @@ def _stato_player(indagine_id):
     nodi = _merge_sblocco_in_nodi(nodi, stati_sblocco)
     nodi_scoperti = [n for n in nodi if n.get("scoperto")]
     scena_corrente_val = _scena_corrente_effettiva(nodi, cronologia_attiva)
-    return jsonify({
+    return jsonify(_spegni_hud_se_solo_gif(indagine_id, scena_corrente_val, {
         "scoperti_ids": scoperti_ids,
         "scena_corrente": scena_corrente_val,
         "sipario_aperto": cronologia_attiva.get("sipario_aperto", False),
@@ -922,7 +947,7 @@ def _stato_player(indagine_id):
                                      scene=scene),
         "alba": _alba_player(indagine_id, cronologia_attiva, scene=scene),
         "lavagna": _lavagna_player(cronologia_attiva, scoperti_ids),
-    })
+    }, scene=scene))
 
 
 @bp.route("/<int:indagine_id>/scene/<int:numero_scena>/punti-extra", methods=["POST"])

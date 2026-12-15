@@ -294,6 +294,7 @@ CREATE TABLE IF NOT EXISTS scene_indagine (
     alba_inizio BOOLEAN NOT NULL DEFAULT 0,
     alba_soglia INTEGER,
     alba_sirena BOOLEAN NOT NULL DEFAULT 0,
+    solo_gif BOOLEAN NOT NULL DEFAULT 0,
     UNIQUE (indagine_id, numero_scena)
 );
 

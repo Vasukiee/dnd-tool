@@ -6273,6 +6273,33 @@ html.indagini-player-page.has-react-motion .main > * {
     z-index: 1;
 }
 .graph-scene-overlay.attivo { opacity: 1; }
+
+/* --- Scena "solo GIF": niente HUD, solo lo sfondo a schermo intero --- */
+.player--solo-gif .player-header,
+.player--solo-gif .player-detail,
+.player--solo-gif .graph-scene-overlay,
+.player--solo-gif .player-graph svg,
+.player--solo-gif .player-esplora,
+.player--solo-gif .lavagna,
+.player--solo-gif .orologio-scena,
+.player--solo-gif .graph-scene-luce,
+.player--solo-gif .graph-scene-sole {
+    display: none !important;
+}
+html.player-solo-gif .sidebar,
+html.player-solo-gif .mobile-header,
+html.player-solo-gif .command-trigger {
+    display: none !important;
+}
+/* Su schermi stretti lo spazio riservato alla barra mobile non serve più */
+html.player-solo-gif .shell { padding-top: 0 !important; }
+.player--solo-gif .player-graph { background: #000; cursor: default; }
+.graph-scene-bg.solo-gif {
+    filter: none;
+    background-size: contain;
+    /* Pixel art: ingrandita a blocchi netti, senza sfocare */
+    image-rendering: pixelated;
+}
 .player-graph svg { display: block; width: 100%; height: 100%; position: relative; z-index: 2; }
 
 /* --- Layout dinamico della bacheca: i nodi scivolano quando ne arriva uno --- */
