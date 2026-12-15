@@ -1777,12 +1777,13 @@ details[open] .filtri-section__toggle::before {
 .btn-inline-sipario,
 .btn-inline-esamina span,
 .btn-inline-esamina,
-.btn-inline-tempo {
+.btn-inline-tempo,
+.btn-inline-cue {
     position: relative;
     z-index: 1;
 }
 
-.btn-inline-indizio, .btn-inline-scena, .btn-inline-sipario, .btn-inline-esamina, .btn-inline-tempo {
+.btn-inline-indizio, .btn-inline-scena, .btn-inline-sipario, .btn-inline-esamina, .btn-inline-tempo, .btn-inline-cue {
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -1833,7 +1834,8 @@ details[open] .filtri-section__toggle::before {
 
 .btn-inline-sipario::after,
 .btn-inline-esamina::after,
-.btn-inline-tempo::after {
+.btn-inline-tempo::after,
+.btn-inline-cue::after {
     content: '🎭';
     order: -1;
     flex-shrink: 0;
@@ -1849,15 +1851,16 @@ details[open] .filtri-section__toggle::before {
 .btn-inline-esamina::after { content: '📋'; }
 .btn-inline-tempo::after { content: '⏳'; }
 .btn-inline-tempo--reset::after { content: '↺'; }
+.btn-inline-cue::after { content: '⏭'; }
 
-.btn-inline-indizio:hover, .btn-inline-scena:hover, .btn-inline-sipario:hover, .btn-inline-esamina:hover, .btn-inline-tempo:hover {
+.btn-inline-indizio:hover, .btn-inline-scena:hover, .btn-inline-sipario:hover, .btn-inline-esamina:hover, .btn-inline-tempo:hover, .btn-inline-cue:hover {
     border-color: var(--gold);
     color: var(--bone-bright);
     transform: translateY(-2px);
     box-shadow: 0 4px 12px rgba(156, 122, 60, 0.08);
 }
 
-.btn-inline-indizio:hover::after, .btn-inline-scena:hover::after, .btn-inline-sipario:hover::after, .btn-inline-esamina:hover::after, .btn-inline-tempo:hover::after {
+.btn-inline-indizio:hover::after, .btn-inline-scena:hover::after, .btn-inline-sipario:hover::after, .btn-inline-esamina:hover::after, .btn-inline-tempo:hover::after, .btn-inline-cue:hover::after {
     color: var(--gold-bright);
     text-shadow: 0 0 8px rgba(201, 163, 92, 0.4);
 }

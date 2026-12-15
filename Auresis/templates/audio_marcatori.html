@@ -1,0 +1,276 @@
+{% extends "base.html" %}
+{% block title %}Marcatori · {{ traccia.nome }}{% endblock %}
+{% block extra_head %}
+<style>
+    .marc-editor { display: flex; flex-direction: column; gap: 18px; max-width: 1100px; }
+    .marc-onda {
+        width: 100%; height: 140px; display: block; cursor: crosshair;
+        background: var(--ink-raised); border: 1px solid var(--ink-line); border-radius: 6px;
+        --onda: #5b5446; --onda-play: var(--gold-bright); --marcatore: #d0574a;
+        --zona-loop: rgba(201, 163, 92, 0.18); --testina: var(--bone);
+    }
+    .marc-trasporto { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .marc-tempo { font-family: var(--font-mono); font-size: 1.1rem; color: var(--bone); min-width: 150px; }
+    .marc-stato { font-family: var(--font-mono); font-size: 0.85rem; color: var(--bone-dim); }
+    .marc-stato strong { color: var(--gold-bright); }
+    .marc-vol { display: inline-flex; align-items: center; gap: 6px; color: var(--bone-dim); font-size: 0.8rem; }
+    .marc-tabella { width: 100%; border-collapse: collapse; }
+    .marc-tabella th { text-align: left; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em;
+        color: var(--bone-dim); padding: 6px 8px; border-bottom: 1px solid var(--ink-line); }
+    .marc-tabella td { padding: 6px 8px; border-bottom: 1px solid var(--ink-line); vertical-align: middle; }
+    .marc-tabella input[type=text] { width: 100%; min-width: 0; }
+    .marc-tabella .marc-t { width: 92px; font-family: var(--font-mono); }
+    .marc-cella-tempo { display: flex; gap: 4px; align-items: center; white-space: nowrap; }
+    .marc-btn { font-size: 0.7rem; padding: 4px 8px; }
+    .marc-vuoto { color: var(--bone-dim); font-style: italic; padding: 14px 8px; }
+    .marc-aiuto { color: var(--bone-dim); font-size: 0.85rem; line-height: 1.6; }
+    .marc-aiuto code { color: var(--gold-bright); }
+    .marc-salva { display: flex; align-items: center; gap: 12px; }
+    .marc-esito { font-size: 0.85rem; }
+    .marc-esito--errore { color: #d0574a; }
+    .marc-esito--ok { color: var(--verdigris-bright); }
+    .marc-caricamento { color: var(--bone-dim); }
+</style>
+{% endblock %}
+{% block content %}
+
+<div class="page-header">
+    <p class="page-eyebrow">Colonna sonora · marcatori</p>
+    <h1 class="page-title">{{ traccia.nome }}</h1>
+</div>
+
+<div class="marc-editor" id="marc-editor"
+     data-url="{{ url_file }}"
+     data-salva="{{ url_for('audio_marcatori', traccia_id=traccia.id) }}">
+
+    <p class="marc-aiuto">
+        Un <strong>marcatore</strong> è un punto del brano, per esempio l'attacco del climax. Nel copione scrivi
+        <code>@cue: nome</code> sulla riga in cui deve arrivare, e il timer del player ti mostra quanto manca.<br>
+        Se imposti anche <strong>loop da</strong>, il pezzo tra "loop da" e il marcatore si ripete finché non premi
+        <em>Prosegui</em> o il pulsante <code>@cue</code>: il climax parte solo quando ci sei arrivato col parlato.
+    </p>
+
+    <p class="marc-caricamento" id="marc-caricamento">Caricamento del brano…</p>
+
+    <canvas class="marc-onda" id="marc-onda" hidden title="Clicca per spostarti nel brano"></canvas>
+
+    <div class="marc-trasporto" id="marc-trasporto" hidden>
+        <button type="button" class="btn" id="marc-play">▶ Play</button>
+        <span class="marc-tempo" id="marc-tempo">0:00.0 / 0:00</span>
+        <button type="button" class="btn btn--ghost" id="marc-aggiungi">＋ Marcatore qui</button>
+        <button type="button" class="btn btn--ghost" id="marc-prosegui" disabled title="Rilascia il loop d'attesa: il brano va avanti fino al marcatore">⏭ Prosegui</button>
+        <label class="marc-vol">Volume <input type="range" id="marc-volume" min="0" max="1" step="0.02" value="0.6"></label>
+        <span class="marc-stato" id="marc-stato"></span>
+    </div>
+
+    <table class="marc-tabella" id="marc-tabella" hidden>
+        <thead>
+            <tr>
+                <th>Nome (per @cue)</th>
+                <th>Marcatore</th>
+                <th>Loop da (facoltativo)</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody id="marc-righe"></tbody>
+    </table>
+
+    <div class="marc-salva">
+        <button type="button" class="btn" id="marc-salva">Salva marcatori</button>
+        <a href="{{ url_for('audio_lista') }}" class="btn btn--ghost">Torna alle tracce</a>
+        <span class="marc-esito" id="marc-esito"></span>
+    </div>
+</div>
+
+<script src="{{ url_for('static', filename='musica-player.js') }}"></script>
+<script>
+(function () {
+    'use strict';
+    var MP = window.MusicaPlayer;
+    var editor = document.getElementById('marc-editor');
+    var canvas = document.getElementById('marc-onda');
+    var btnPlay = document.getElementById('marc-play');
+    var tempoEl = document.getElementById('marc-tempo');
+    var statoEl = document.getElementById('marc-stato');
+    var btnProsegui = document.getElementById('marc-prosegui');
+    var righe = document.getElementById('marc-righe');
+    var esito = document.getElementById('marc-esito');
+    var vol = document.getElementById('marc-volume');
+
+    var marcatori = {{ marcatori | tojson }};
+    var player = null, onda = null, selezionato = null, modificato = false;
+
+    function segnaModificato() {
+        modificato = true;
+        esito.textContent = 'Modifiche non salvate';
+        esito.className = 'marc-esito';
+        if (player) player.impostaMarcatori(marcatori);
+    }
+
+    window.addEventListener('beforeunload', function (e) {
+        if (modificato) { e.preventDefault(); e.returnValue = ''; }
+    });
+
+    function cella(contenuto) { var td = document.createElement('td'); td.append.apply(td, contenuto); return td; }
+    function bottone(testo, titolo, fn) {
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn btn--ghost marc-btn'; b.textContent = testo; b.title = titolo;
+        b.addEventListener('click', fn);
+        return b;
+    }
+    function campoTempo(m, chiave, facoltativo) {
+        var inp = document.createElement('input');
+        inp.type = 'text'; inp.className = 'marc-t';
+        inp.value = m[chiave] == null ? '' : MP.formatta(m[chiave], true);
+        inp.placeholder = facoltativo ? '—' : '0:00.0';
+        inp.addEventListener('change', function () {
+            if (facoltativo && !inp.value.trim()) { m[chiave] = null; segnaModificato(); return; }
+            var t = MP.leggiTempo(inp.value);
+            if (isNaN(t)) { inp.value = m[chiave] == null ? '' : MP.formatta(m[chiave], true); return; }
+            m[chiave] = Math.round(t * 1000) / 1000;
+            inp.value = MP.formatta(m[chiave], true);
+            ridisegnaTabella(); segnaModificato();
+        });
+        return inp;
+    }
+
+    function ridisegnaTabella() {
+        marcatori.sort(function (a, b) { return a.tempo - b.tempo; });
+        righe.innerHTML = '';
+        if (!marcatori.length) {
+            var tr = document.createElement('tr');
+            var td = document.createElement('td');
+            td.colSpan = 4; td.className = 'marc-vuoto';
+            td.textContent = 'Nessun marcatore. Ascolta il brano e premi "＋ Marcatore qui" sul punto giusto.';
+            tr.appendChild(td); righe.appendChild(tr);
+            return;
+        }
+        marcatori.forEach(function (m) {
+            var tr = document.createElement('tr');
+            var nome = document.createElement('input');
+            nome.type = 'text'; nome.value = m.nome; nome.maxLength = 60;
+            nome.addEventListener('focus', function () { selezionato = m.nome; });
+            nome.addEventListener('change', function () { m.nome = nome.value.trim(); selezionato = m.nome; segnaModificato(); });
+            tr.appendChild(cella([nome]));
+
+            var wrapT = document.createElement('div'); wrapT.className = 'marc-cella-tempo';
+            wrapT.append(campoTempo(m, 'tempo', false),
+                bottone('⟵ qui', 'Sposta il marcatore alla posizione attuale', function () {
+                    m.tempo = Math.round(player.posizione() * 1000) / 1000;
+                    if (m.loop_da != null && m.loop_da >= m.tempo - 0.1) m.loop_da = null;
+                    ridisegnaTabella(); segnaModificato();
+                }),
+                bottone('▶ −5s', 'Ascolta dai 5 secondi prima del marcatore', function () {
+                    player.vaiA(Math.max(0, m.tempo - 5)); player.play(); aggiornaPlay();
+                }));
+            tr.appendChild(cella([wrapT]));
+
+            var wrapL = document.createElement('div'); wrapL.className = 'marc-cella-tempo';
+            wrapL.append(campoTempo(m, 'loop_da', true),
+                bottone('⟵ qui', 'Il loop d\'attesa inizia dalla posizione attuale', function () {
+                    var t = Math.round(player.posizione() * 1000) / 1000;
+                    if (t >= m.tempo - 0.1) { mostraErrore('Il loop deve iniziare prima del marcatore.'); return; }
+                    m.loop_da = t; ridisegnaTabella(); segnaModificato();
+                }),
+                bottone('⟳ Prova', 'Ascolta il loop d\'attesa: premi Prosegui per farlo andare avanti', function () {
+                    if (m.loop_da == null) { mostraErrore('Imposta prima "loop da".'); return; }
+                    player.vaiA(Math.max(0, m.loop_da - 2)); player.play(); aggiornaPlay();
+                }));
+            tr.appendChild(cella([wrapL]));
+
+            tr.appendChild(cella([bottone('✕', 'Elimina marcatore', function () {
+                marcatori.splice(marcatori.indexOf(m), 1);
+                ridisegnaTabella(); segnaModificato();
+            })]));
+            righe.appendChild(tr);
+        });
+    }
+
+    function mostraErrore(testo) {
+        esito.textContent = testo;
+        esito.className = 'marc-esito marc-esito--errore';
+    }
+
+    function aggiornaPlay() {
+        btnPlay.textContent = player && player.inPlay ? '❚❚ Pausa' : '▶ Play';
+    }
+
+    function frame() {
+        if (player) {
+            var st = player.stato();
+            tempoEl.textContent = MP.formatta(st.posizione, true) + ' / ' + MP.formatta(st.durata);
+            var testo = '';
+            if (st.inAttesa) testo = '⟳ In attesa di <strong>' + escape(st.loop.nome) + '</strong> — premi Prosegui';
+            else if (st.prossimo) testo = '<strong>' + escape(st.prossimo.nome) + '</strong> tra ' + MP.formatta(st.tra);
+            statoEl.innerHTML = testo;
+            btnProsegui.disabled = !st.loop;
+            MP.disegna(canvas, player, onda, { etichette: true, selezionato: selezionato });
+        }
+        requestAnimationFrame(frame);
+    }
+
+    function escape(t) {
+        return String(t).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+
+    MP.carica(editor.dataset.url).then(function (buffer) {
+        player = new MP.Player({ buffer: buffer, marcatori: marcatori, volume: parseFloat(vol.value), loopFinale: false,
+            onFine: aggiornaPlay });
+        onda = MP.picchi(buffer, 1200);
+        document.getElementById('marc-caricamento').hidden = true;
+        canvas.hidden = false;
+        document.getElementById('marc-trasporto').hidden = false;
+        document.getElementById('marc-tabella').hidden = false;
+        ridisegnaTabella();
+        requestAnimationFrame(frame);
+    }, function (err) {
+        document.getElementById('marc-caricamento').textContent = 'Impossibile caricare il brano: ' + err.message;
+    });
+
+    btnPlay.addEventListener('click', function () { player.alterna(); aggiornaPlay(); });
+    btnProsegui.addEventListener('click', function () { player.prosegui(); });
+    vol.addEventListener('input', function () { if (player) player.setVolume(parseFloat(vol.value)); });
+
+    canvas.addEventListener('click', function (e) {
+        var r = canvas.getBoundingClientRect();
+        player.vaiA((e.clientX - r.left) / r.width * player.durata);
+    });
+
+    document.addEventListener('keydown', function (e) {
+        if (e.code !== 'Space' || /INPUT|TEXTAREA|SELECT|BUTTON/.test(document.activeElement.tagName)) return;
+        e.preventDefault(); player.alterna(); aggiornaPlay();
+    });
+
+    document.getElementById('marc-aggiungi').addEventListener('click', function () {
+        var t = Math.round(player.posizione() * 1000) / 1000;
+        var n = marcatori.length + 1, nome = 'punto ' + n;
+        var usati = marcatori.map(function (m) { return m.nome.toLowerCase(); });
+        while (usati.indexOf(nome) !== -1) nome = 'punto ' + (++n);
+        marcatori.push({ nome: nome, tempo: t, loop_da: null });
+        selezionato = nome;
+        ridisegnaTabella(); segnaModificato();
+    });
+
+    document.getElementById('marc-salva').addEventListener('click', function () {
+        fetch(editor.dataset.salva, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({ marcatori: marcatori }),
+        }).then(function (r) {
+            return r.json().then(function (dati) { return { ok: r.ok, dati: dati }; });
+        }).then(function (res) {
+            if (!res.ok) { mostraErrore(res.dati.errore || 'Salvataggio non riuscito.'); return; }
+            marcatori = res.dati.marcatori;
+            if (player) player.impostaMarcatori(marcatori);
+            ridisegnaTabella();
+            modificato = false;
+            esito.textContent = 'Marcatori salvati ✓';
+            esito.className = 'marc-esito marc-esito--ok';
+        }).catch(function () { mostraErrore('Salvataggio non riuscito (connessione?).'); });
+    });
+})();
+</script>
+
+{% endblock %}

@@ -47,6 +47,7 @@ _quest_locations_assicurata = False
 _punto_interesse_assicurato = False
 _lavagna_assicurata = False
 _orologio_assicurato = False
+_audio_caricati_assicurato = False
 
 
 # --- Diagnostica dei tempi (solo con DEBUG_TIMING=1) -------------------------
@@ -1221,7 +1222,124 @@ def update_traccia_audio(traccia_id, **campi):
 def delete_traccia_audio(traccia_id):
     conn = get_connection()
     cur = conn.cursor()
+    assicura_audio_caricati()
+    # Esplicito anche se c'è ON DELETE CASCADE: sui DB SQLite creati prima
+    # della tabella le FK potrebbero non valere.
+    cur.execute("DELETE FROM audio_caricati WHERE traccia_id = %s", (traccia_id,))
     cur.execute("DELETE FROM tracce_audio WHERE id = %s", (traccia_id,))
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
+# --- FILE AUDIO CARICATI E MARCATORI ---
+
+def assicura_audio_caricati(force=False):
+    """Crea tabella e colonna dei brani caricati sui Postgres creati prima della
+    funzione (sono anche in schema_postgres.sql; SQLite li prende da schema.sql
+    all'avvio). Cacheato per processo."""
+    global _audio_caricati_assicurato
+    if (_audio_caricati_assicurato and not force) or is_sqlite():
+        return
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute("ALTER TABLE tracce_audio ADD COLUMN IF NOT EXISTS marcatori TEXT")
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS audio_caricati (
+               traccia_id INTEGER PRIMARY KEY REFERENCES tracce_audio(id) ON DELETE CASCADE,
+               data       BYTEA NOT NULL,
+               mime       TEXT NOT NULL,
+               dimensione INTEGER NOT NULL,
+               caricato_il TIMESTAMP DEFAULT NOW()
+           )"""
+    )
+    cur.execute("ALTER TABLE audio_caricati ENABLE ROW LEVEL SECURITY")
+    cur.execute("REVOKE ALL ON audio_caricati FROM anon, authenticated")
+    conn.commit()
+    cur.close()
+    conn.close()
+    _audio_caricati_assicurato = True
+
+
+def salva_audio_caricato(traccia_id, data, mime):
+    """Salva (o sostituisce) i byte del file audio caricato per una traccia."""
+    assicura_audio_caricati()
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute(
+        """INSERT INTO audio_caricati (traccia_id, data, mime, dimensione, caricato_il)
+           VALUES (%s, %s, %s, %s, NOW())
+           ON CONFLICT (traccia_id) DO UPDATE SET
+               data = EXCLUDED.data,
+               mime = EXCLUDED.mime,
+               dimensione = EXCLUDED.dimensione,
+               caricato_il = EXCLUDED.caricato_il""",
+        (traccia_id, _binario(data), mime, len(data)),
+    )
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
+def elimina_audio_caricato(traccia_id):
+    """Rimuove il file caricato di una traccia (se c'è)."""
+    assicura_audio_caricati()
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute("DELETE FROM audio_caricati WHERE traccia_id = %s", (traccia_id,))
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
+def get_audio_caricato(traccia_id, con_dati=True):
+    """File caricato di una traccia: dict con mime, dimensione, versione (epoch del
+    caricamento, per cache-buster ed ETag) e, se con_dati, i byte. None se assente."""
+    colonne = "data, " if con_dati else ""
+    assicura_audio_caricati()
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cur.execute(
+        f"""SELECT {colonne}mime, dimensione, {_sql_epoch('caricato_il')} AS versione
+            FROM audio_caricati WHERE traccia_id = %s""",
+        (traccia_id,),
+    )
+    row = cur.fetchone()
+    cur.close()
+    conn.close()
+    return dict(row) if row else None
+
+
+def get_versioni_audio_caricati():
+    """{traccia_id: versione} di tutte le tracce con un file caricato (senza i byte)."""
+    assicura_audio_caricati()
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute(f"SELECT traccia_id, {_sql_epoch('caricato_il')} FROM audio_caricati")
+    rows = cur.fetchall()
+    cur.close()
+    conn.close()
+    return {r[0]: r[1] for r in rows}
+
+
+def get_marcatori(traccia):
+    """Lista dei marcatori di una traccia (dict già letto dal DB), ordinata per tempo."""
+    try:
+        marcatori = json.loads(traccia.get("marcatori") or "[]")
+    except (TypeError, ValueError):
+        return []
+    return sorted((m for m in marcatori if isinstance(m, dict)), key=lambda m: m.get("tempo", 0))
+
+
+def set_marcatori(traccia_id, marcatori):
+    """Sostituisce i marcatori di una traccia (lista già validata dal chiamante)."""
+    assicura_audio_caricati()
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute(
+        "UPDATE tracce_audio SET marcatori = %s WHERE id = %s",
+        (json.dumps(marcatori, ensure_ascii=False) if marcatori else None, traccia_id),
+    )
     conn.commit()
     cur.close()
     conn.close()

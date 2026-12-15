@@ -156,6 +156,7 @@ CREATE TABLE IF NOT EXISTS tracce_audio (
                                             note TEXT,                           -- "buono per scene in miniera, loop lungo"
                                             location_id INTEGER,                 -- opzionale: traccia legata a una location
                                             quest_id INTEGER,                    -- opzionale: traccia legata a una questline
+                                            marcatori TEXT,                      -- JSON: [{"nome", "tempo", "loop_da"}] per il player del copione
                                             FOREIGN KEY (location_id) REFERENCES locations(id),
     FOREIGN KEY (quest_id) REFERENCES quest(id)
     );
@@ -175,6 +176,17 @@ CREATE TABLE IF NOT EXISTS traccia_audio_tag (
     traccia_id INTEGER NOT NULL REFERENCES tracce_audio(id) ON DELETE CASCADE,
     tag_id     INTEGER NOT NULL REFERENCES tag_audio(id) ON DELETE CASCADE,
     PRIMARY KEY (traccia_id, tag_id)
+);
+
+-- FILE AUDIO CARICATI DALL'APP (i byte stanno qui, non in tracce_audio, così
+-- le liste e il rendering dei copioni non si portano dietro megabyte per riga).
+-- Una traccia 'file' con una riga qui è servita dal DB invece che da static/audio/.
+CREATE TABLE IF NOT EXISTS audio_caricati (
+    traccia_id INTEGER PRIMARY KEY REFERENCES tracce_audio(id) ON DELETE CASCADE,
+    data       BLOB NOT NULL,
+    mime       TEXT NOT NULL,
+    dimensione INTEGER NOT NULL,
+    caricato_il TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 -- ============================================================

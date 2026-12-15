@@ -1,8 +1,10 @@
+import json
 import os
 import re
 
 import markdown as md_lib
 from markupsafe import escape
+from urllib.parse import quote
 
 import db
 
@@ -152,6 +154,9 @@ def _processa_audio_tags(testo_md):
     pattern = re.compile(r"@audio:\s*([^\n]+)")
     # Tutte le tracce del copione con una sola query, non una per tag
     tracce = db.get_tracce_audio_by_nomi([m.group(1).strip() for m in pattern.finditer(testo_md)])
+    # Versioni dei brani caricati (una query, solo se il copione ha tracce file)
+    versioni = (db.get_versioni_audio_caricati()
+                if any(t and t.get('tipo_sorgente') == 'file' for t in tracce.values()) else {})
 
     def sostituisci(m):
         # escaping come in _processa_immagini: nome e campi della traccia
@@ -164,6 +169,15 @@ def _processa_audio_tags(testo_md):
             path = escape(traccia.get('file_path', '') or '')
             yt_id = escape(traccia.get('youtube_id', '') or '')
             start_time = traccia.get('timestamp_inizio', 0) or 0
+            extra = ''
+            if traccia['tipo_sorgente'] == 'file':
+                # Player della colonna sonora: il file arriva da /audio/<id>/file
+                # (con ?v= per la cache) e porta con sé i marcatori per @cue e timer.
+                versione = versioni.get(traccia_id) or traccia.get('file_path') or ''
+                src = f"/audio/{traccia_id}/file?v={quote(str(versione))}"
+                marcatori = json.dumps(db.get_marcatori(traccia), ensure_ascii=False)
+                extra = (f'data-audio-src="{escape(src)}" '
+                         f'data-audio-marcatori="{escape(marcatori)}" ')
 
             return (f'<span class="audio-recommendation-wrapper">'
                     f'<span class="audio-recommendation-label">Musica consigliata:</span> '
@@ -174,6 +188,7 @@ def _processa_audio_tags(testo_md):
                     f'data-audio-yt="{yt_id}" '
                     f'data-audio-start="{start_time}" '
                     f'data-audio-nome="{nome_traccia}" '
+                    f'{extra}'
                     f'title="Riproduci {nome_traccia}">{nome_traccia}</button>'
                     f'</span>')
         else:
@@ -183,6 +198,23 @@ def _processa_audio_tags(testo_md):
                     f'title="Traccia \'{nome_traccia}\' non trovata nel database" disabled>'
                     f'{nome_traccia}</button>'
                     f'</span>')
+    return pattern.sub(sostituisci, testo_md)
+
+
+def _processa_cue_tags(testo_md):
+    """@cue: nome → pulsante che rilascia il marcatore 'nome' del brano in
+    riproduzione: se il brano è nel loop d'attesa riparte verso quel punto,
+    se non ci è ancora arrivato non si fermerà ad aspettare."""
+    pattern = re.compile(r"@cue:\s*([^\n]+)")
+
+    def sostituisci(m):
+        nome = escape(m.group(1).strip())
+        return (f'<span class="audio-recommendation-wrapper">'
+                f'<span class="audio-recommendation-label" style="color:var(--gold);">Musica:</span> '
+                f'<button class="btn-inline-cue btn-audio-large" data-cue="{nome}" '
+                f'title="Fai proseguire la musica verso il marcatore «{nome}»">{nome}</button>'
+                f'</span>')
+
     return pattern.sub(sostituisci, testo_md)
 
 
@@ -440,6 +472,7 @@ def _preprocessa(testo_md, per_master=True):
     testo = _processa_immagini(testo)
     testo = _proteggi_blocchi_master_e_personaggi(testo)
     testo = _processa_audio_tags(testo)
+    testo = _processa_cue_tags(testo)
     testo = _processa_indizi_tags(testo)
     testo = _processa_scene_tags(testo)
     testo = _processa_esamina_tags(testo)

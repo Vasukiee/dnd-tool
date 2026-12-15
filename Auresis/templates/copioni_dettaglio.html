@@ -267,6 +267,66 @@
         margin-top: 5px;
     }
 
+    /* Colonna sonora con marcatori (static/musica-player.js) */
+    .mus { display: flex; flex-direction: column; gap: 10px; font-size: 0.8rem; color: var(--bone); }
+    .mus-caricamento { color: var(--bone-dim); font-style: italic; }
+    .mus-riga { display: flex; align-items: center; gap: 8px; }
+    .mus-play {
+        width: 32px; height: 32px; flex: none; border-radius: 50%; cursor: pointer;
+        border: 1px solid var(--ink-line); background: transparent; color: var(--bone); font-size: 0.8rem;
+    }
+    .mus-play:hover { background: var(--ink-line); color: var(--ink); }
+    .mus-tempo { font-family: var(--font-mono, monospace); font-size: 0.75rem; white-space: nowrap; }
+    .mus-vol { flex: 1; min-width: 50px; accent-color: var(--gold, #9C7A3C); }
+    .mus-onda {
+        width: 100%; height: 56px; display: block; cursor: pointer; border-radius: 4px;
+        background: rgba(255, 255, 255, 0.04); border: 1px solid var(--ink-line);
+        --onda: #5b5446; --onda-play: var(--gold, #9C7A3C); --marcatore: #a8382c;
+        --zona-loop: rgba(156, 122, 60, 0.22); --testina: var(--bone);
+    }
+    .mus-timer {
+        border: 1px solid var(--ink-line); border-radius: 6px; padding: 8px 10px; text-align: center;
+        transition: background-color 0.3s, border-color 0.3s;
+    }
+    .mus-timer:empty { display: none; }
+    .mus-timer__nome { font-weight: bold; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mus-timer__tra { font-family: var(--font-mono, monospace); font-size: 1.6rem; line-height: 1.2; }
+    .mus-timer__nota { font-size: 0.7rem; color: var(--bone-dim); min-height: 1em; }
+    .mus-timer--vicino { border-color: var(--gold, #9C7A3C); background: rgba(156, 122, 60, 0.12); }
+    .mus-timer--attesa { border-color: #a8382c; background: rgba(168, 56, 44, 0.12); }
+    .mus-timer--attesa .mus-timer__tra { font-family: inherit; font-size: 1.1rem; font-weight: bold; }
+    .mus-prosegui {
+        padding: 8px; border-radius: 6px; cursor: pointer; font-weight: bold;
+        border: 1px solid var(--ink-line); background: transparent; color: var(--bone);
+    }
+    .mus-prosegui:disabled { opacity: 0.35; cursor: default; }
+    .mus-prosegui--attivo { background: #a8382c; border-color: #a8382c; color: #fff; animation: mus-pulsa 1.2s ease-in-out infinite; }
+    @keyframes mus-pulsa { 50% { box-shadow: 0 0 0 4px rgba(168, 56, 44, 0.25); } }
+    .mus-lista { list-style: none; margin: 0; padding: 0; max-height: 160px; overflow-y: auto; }
+    .mus-lista li {
+        display: flex; justify-content: space-between; gap: 8px; padding: 3px 4px; cursor: pointer; border-radius: 3px;
+    }
+    .mus-lista li:hover { background: rgba(255, 255, 255, 0.04); }
+    .mus-lista__t { font-family: var(--font-mono, monospace); color: var(--bone-dim); }
+    .mus-lista__passato { opacity: 0.45; }
+    .mus-lista__rilasciato .mus-lista__nome::after { content: ' ✓'; color: var(--gold, #9C7A3C); }
+    .mus-lista__attesa { background: rgba(168, 56, 44, 0.12); font-weight: bold; }
+    .mus-lista__vuota { color: var(--bone-dim); font-style: italic; cursor: default !important; }
+
+    /* @cue nel testo: feedback al click */
+    .btn-inline-cue--ok { animation: cue-ok 0.6s ease-out; border-color: var(--gold, #9C7A3C) !important; }
+    .btn-inline-cue--errore { animation: cue-errore 0.4s ease-out; border-color: #a8382c !important; }
+    .cue-esito {
+        position: absolute; left: 0; top: calc(100% + 4px); z-index: 5; font-style: normal;
+        font-family: var(--font-body, sans-serif);
+        white-space: nowrap; font-size: 0.7rem; padding: 2px 6px; border-radius: 3px;
+        background: var(--ink-raised); color: var(--bone); border: 1px solid var(--gold);
+        animation: cue-etichetta 3s forwards; pointer-events: none;
+    }
+    @keyframes cue-ok { 0% { box-shadow: 0 0 0 0 rgba(156, 122, 60, 0.6); } 100% { box-shadow: 0 0 0 10px rgba(156, 122, 60, 0); } }
+    @keyframes cue-errore { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+    @keyframes cue-etichetta { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+
     /* Nascondiamo l'H1 dal corpo testuale, dato che funge già da titolo principale della pagina (funziona sia in modalità normale che scene) */
     .copione-corpo h1 {
         display: none !important;
@@ -991,6 +1051,8 @@
     });
 </script>
 
+<script src="{{ url_for('static', filename='musica-player.js') }}"></script>
+
 {% if heading_list %}
 
 <script>
@@ -1283,6 +1345,184 @@
             }
         }
 
+        // ── Colonna sonora (brani file): Web Audio con marcatori, timer e loop d'attesa ──
+        // Vedi static/musica-player.js. Il widget mostra quanto manca al prossimo
+        // marcatore; se il brano arriva a un marcatore con "loop da" prima di te,
+        // ripete quel pezzo finché non premi Prosegui (o il pulsante @cue nel testo).
+        const MP = window.MusicaPlayer;
+        let colonnaAttiva = null; // {player, el} del brano che sta suonando (non quello in dissolvenza)
+
+        // Chiunque svuoti il widget (×, soundboard, nuova traccia) toglie l'elemento
+        // dal DOM: è lì che si spegne davvero l'audio, che altrimenti continuerebbe.
+        new MutationObserver((mutazioni) => {
+            mutazioni.forEach(m => m.removedNodes.forEach(n => {
+                if (n._player) n._player.distruggi();
+                if (colonnaAttiva && colonnaAttiva.el === n) colonnaAttiva = null;
+            }));
+        }).observe(audioWidgetContent, { childList: true });
+
+        function escHtml(t) {
+            return String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        }
+
+        function avviaColonnaSonora(src, marcatori, conDissolvenza) {
+            const el = document.createElement('div');
+            el.className = 'mus';
+            el.innerHTML = '<div class="mus-caricamento">Caricamento brano…</div>';
+            audioWidgetContent.appendChild(el);
+            colonnaAttiva = null;
+
+            MP.carica(src).then((buffer) => {
+                if (!el.isConnected || (el._musica && el._musica.inUscita)) return; // nel frattempo sostituito
+                const player = new MP.Player({ buffer, marcatori, volume: 0 });
+                el._player = player;
+                costruisciWidgetMusica(el, player, MP.picchi(buffer, 300));
+                colonnaAttiva = { player, el };
+                avviaMusica({
+                    el,
+                    getVolume: () => player.getVolume(),
+                    setVolume: (v) => { player.setVolume(v); if (el._slider) el._slider.value = player.getVolume(); },
+                    inRiproduzione: () => player.inPlay,
+                }, conDissolvenza);
+                player.play();
+            }, (err) => {
+                if (el.isConnected) el.innerHTML = '<div class="mus-caricamento">Impossibile caricare il brano: ' + escHtml(err.message) + '</div>';
+            });
+        }
+
+        function costruisciWidgetMusica(el, player, onda) {
+            el.innerHTML = `
+                <div class="mus-riga">
+                    <button type="button" class="mus-play" title="Play / pausa">❚❚</button>
+                    <span class="mus-tempo">0:00 / 0:00</span>
+                    <input type="range" class="mus-vol" min="0" max="1" step="0.02" title="Volume" aria-label="Volume">
+                </div>
+                <canvas class="mus-onda" title="Clicca per spostarti nel brano"></canvas>
+                <div class="mus-timer">
+                    <div class="mus-timer__nome"></div>
+                    <div class="mus-timer__tra"></div>
+                    <div class="mus-timer__nota"></div>
+                </div>
+                <button type="button" class="mus-prosegui" title="Rilascia il loop d'attesa: il brano va avanti fino al marcatore">⏭ Prosegui</button>
+                <ol class="mus-lista"></ol>`;
+            const btnPlay = el.querySelector('.mus-play');
+            const tempo = el.querySelector('.mus-tempo');
+            const slider = el.querySelector('.mus-vol');
+            const canvas = el.querySelector('.mus-onda');
+            const tNome = el.querySelector('.mus-timer__nome');
+            const tTra = el.querySelector('.mus-timer__tra');
+            const tNota = el.querySelector('.mus-timer__nota');
+            const timer = el.querySelector('.mus-timer');
+            const btnProsegui = el.querySelector('.mus-prosegui');
+            const lista = el.querySelector('.mus-lista');
+            el._slider = slider;
+            slider.value = player.getVolume();
+
+            btnPlay.addEventListener('click', () => player.alterna());
+            slider.addEventListener('input', () => {
+                // Il volume scelto a mano vince su un'eventuale dissolvenza in corso
+                clearInterval(el._musica && el._musica.timerSfumatura);
+                player.setVolume(parseFloat(slider.value));
+            });
+            btnProsegui.addEventListener('click', () => player.prosegui());
+            canvas.addEventListener('click', (e) => {
+                const r = canvas.getBoundingClientRect();
+                player.vaiA((e.clientX - r.left) / r.width * player.durata);
+            });
+
+            if (!player.marcatori.length) {
+                lista.innerHTML = '<li class="mus-lista__vuota">Nessun marcatore: segnali da Audio → Marcatori.</li>';
+            }
+            const voci = player.marcatori.map(m => {
+                const li = document.createElement('li');
+                li.innerHTML = '<span class="mus-lista__nome">' + escHtml(m.nome) + (m.loop_da != null ? ' ⟳' : '') +
+                    '</span><span class="mus-lista__t">' + MP.formatta(m.tempo) + '</span>';
+                li.title = 'Vai a 5 secondi prima di «' + m.nome + '»';
+                li.addEventListener('click', () => player.vaiA(Math.max(0, (m.loop_da != null ? m.loop_da : m.tempo) - 5)));
+                lista.appendChild(li);
+                return { li, m };
+            });
+
+            function frame() {
+                if (!el.isConnected || player.fermato) return;
+                const st = player.stato();
+                btnPlay.textContent = st.inPlay ? '❚❚' : '▶';
+                tempo.textContent = MP.formatta(st.posizione) + ' / ' + MP.formatta(st.durata);
+                timer.classList.toggle('mus-timer--attesa', st.inAttesa);
+                timer.classList.toggle('mus-timer--vicino', !st.inAttesa && st.tra != null && st.tra <= 10);
+                if (st.inAttesa) {
+                    tNome.textContent = '⟳ In attesa: ' + st.loop.nome;
+                    tTra.textContent = 'Prosegui';
+                    tNota.textContent = 'Dopo Prosegui arriva tra ' + MP.formatta(st.loop.tempo - st.posizione);
+                } else if (st.prossimo) {
+                    tNome.textContent = st.prossimo.nome;
+                    tTra.textContent = 'tra ' + MP.formatta(st.tra);
+                    tNota.textContent = st.loop
+                        ? (st.loop === st.prossimo
+                            ? 'Se non ci arrivi, si ferma in loop tra ' + MP.formatta(st.traLoop)
+                            : 'Loop d\'attesa per «' + st.loop.nome + '» tra ' + MP.formatta(st.traLoop))
+                        : (st.prossimo.rilasciato ? 'Già sbloccato: non si fermerà' : '');
+                } else {
+                    tNome.textContent = player.marcatori.length ? 'Nessun altro marcatore' : '';
+                    tTra.textContent = player.marcatori.length ? '' : '';
+                    tNota.textContent = '';
+                }
+                btnProsegui.disabled = !st.loop;
+                btnProsegui.classList.toggle('mus-prosegui--attivo', st.inAttesa);
+                voci.forEach(({ li, m }) => {
+                    li.classList.toggle('mus-lista__passato', m.tempo <= st.posizione);
+                    li.classList.toggle('mus-lista__rilasciato', m.rilasciato && m.tempo > st.posizione);
+                    li.classList.toggle('mus-lista__attesa', st.inAttesa && st.loop === m);
+                });
+                MP.disegna(canvas, player, onda);
+                requestAnimationFrame(frame);
+            }
+            requestAnimationFrame(frame);
+        }
+
+        // @cue: nome → rilascia quel marcatore nel brano che sta suonando
+        document.body.addEventListener('click', function (e) {
+            const btn = e.target.closest('.btn-inline-cue');
+            if (!btn) return;
+            {% if modalita_giocatrice %}
+            return;
+            {% endif %}
+            let esito, classe;
+            if (!colonnaAttiva) {
+                esito = 'Nessun brano con marcatori in riproduzione'; classe = 'btn-inline-cue--errore';
+            } else {
+                const m = colonnaAttiva.player.cue(btn.dataset.cue);
+                if (!m) {
+                    esito = 'Il brano in riproduzione non ha il marcatore «' + btn.dataset.cue + '»'; classe = 'btn-inline-cue--errore';
+                } else {
+                    const pos = colonnaAttiva.player.posizione();
+                    esito = m.tempo > pos ? '«' + m.nome + '» tra ' + MP.formatta(m.tempo - pos) : '«' + m.nome + '» già passato';
+                    classe = 'btn-inline-cue--ok';
+                }
+            }
+            btn.classList.remove('btn-inline-cue--ok', 'btn-inline-cue--errore');
+            void btn.offsetWidth; // riavvia l'animazione
+            btn.classList.add(classe);
+            btn.querySelectorAll('.cue-esito').forEach(n => n.remove());
+            const etichetta = document.createElement('span');
+            etichetta.className = 'cue-esito';
+            etichetta.textContent = esito;
+            btn.appendChild(etichetta);
+            setTimeout(() => etichetta.remove(), 3100);
+        });
+
+        {% if not modalita_giocatrice %}
+        // Precarica in sottofondo i brani del copione, uno alla volta, così al
+        // click partono subito (restano nella cache del browser).
+        (function precaricaBrani() {
+            const srcs = [...new Set(Array.from(document.querySelectorAll('.btn-inline-audio[data-audio-src]'))
+                .map(b => b.dataset.audioSrc))];
+            if (!srcs.length || !MP) return;
+            const avvia = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
+            avvia(() => srcs.reduce((catena, src) => catena.then(() => MP.precarica(src)), Promise.resolve()));
+        })();
+        {% endif %}
+
         // Usiamo l'event delegation globale così il click funziona anche sui cloni generati in Modalità Scene
         document.body.addEventListener('click', function(e) {
             const btn = e.target.closest('.btn-inline-audio:not(.btn-audio-not-found)');
@@ -1333,27 +1573,13 @@
                         },
                     });
                 });
-            } else if (tipo === 'file' && path) {
-                const audio = document.createElement('audio');
-                audio.controls = true;
-                audio.autoplay = true;
-                avviaMusica({
-                    el: audio,
-                    getVolume: () => audio.volume,
-                    setVolume: (v) => { audio.volume = Math.min(1, Math.max(0, v)); },
-                    inRiproduzione: () => !audio.paused,
-                }, conDissolvenza);
-                let src = `/static/audio/${path}`;
-                if (startTime > 0) {
-                    src += `#t=${startTime}`;
-                }
-                audio.src = src;
-                // Loop: a fine brano riparte dal punto di inizio della traccia
-                audio.addEventListener('ended', () => {
-                    audio.currentTime = Number(startTime) || 0;
-                    audio.play();
-                });
-                audioWidgetContent.appendChild(audio);
+            } else if (tipo === 'file' && btn.dataset.audioSrc && window.MusicaPlayer) {
+                // Sblocca l'audio dentro il click: download e decodifica arrivano dopo,
+                // fuori dal gesto, e Safari altrimenti potrebbe restare muto.
+                MP.contesto().resume();
+                let marcatori = [];
+                try { marcatori = JSON.parse(btn.dataset.audioMarcatori || '[]'); } catch (err) { /* nessuno */ }
+                avviaColonnaSonora(btn.dataset.audioSrc, marcatori, conDissolvenza);
             } else {
                 audioWidgetContent.insertAdjacentHTML('beforeend', '<span style="font-size: 0.8rem; color: var(--ink-light);">Sorgente audio non valida.</span>');
             }

@@ -9,7 +9,7 @@ import time
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from flask import Flask, render_template, request, redirect, url_for, flash, session, jsonify, make_response, abort
+from flask import Flask, render_template, request, redirect, url_for, flash, session, jsonify, make_response, abort, send_from_directory
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash
 from werkzeug.utils import secure_filename
@@ -87,6 +87,20 @@ _MIME_PER_EXT_IMMAGINE = {
 }
 _MIME_IMMAGINE_CONSENTITI = set(_MIME_PER_EXT_IMMAGINE.values())
 _MAX_SFONDO_BYTES = 8 * 1024 * 1024
+
+# Brani caricati per la colonna sonora: stessa regola delle immagini, il MIME
+# servito deriva dall'estensione in whitelist, mai dal client.
+_MIME_PER_EXT_AUDIO = {
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".wav": "audio/wav",
+    ".flac": "audio/flac",
+    ".webm": "audio/webm",
+}
+_MIME_AUDIO_CONSENTITI = set(_MIME_PER_EXT_AUDIO.values())
 
 # In locale (SQLite, senza DATABASE_URL) il database si crea e si aggiorna da
 # solo all'avvio: tabelle e colonne mancanti vengono aggiunte da schema.sql.
@@ -1361,12 +1375,72 @@ def _salva_tag_da_form(traccia_id, stringa_tag):
     db.set_tag_traccia(traccia_id, ids)
 
 
+def _url_file_audio(traccia, versione_caricato=None):
+    """URL del file di una traccia 'file', con ?v= che cambia a ogni nuovo
+    caricamento (o cambio di file in static/audio/): la cache del browser resta valida."""
+    return url_for("audio_file", traccia_id=traccia["id"],
+                   v=versione_caricato or traccia.get("file_path") or "")
+
+
+def _leggi_audio_caricato():
+    """Legge il file del campo 'file_audio' del form.
+    Ritorna (data, mime, nome) se c'è un file valido, None se il campo è vuoto;
+    solleva ValueError con un messaggio leggibile se il file non va bene."""
+    file = request.files.get("file_audio")
+    if not file or not file.filename:
+        return None
+    ext = os.path.splitext(file.filename)[1].lower()
+    mime = _MIME_PER_EXT_AUDIO.get(ext)
+    if not mime:
+        raise ValueError("Formato audio non supportato. Usa MP3, OGG, M4A, WAV o FLAC.")
+    data = file.read()
+    if not data:
+        raise ValueError("Il file audio è vuoto.")
+    nome = secure_filename(file.filename) or f"brano{ext}"
+    return data, mime, nome
+
+
+def _sorgente_file_da_form(traccia=None):
+    """Decide la sorgente di una traccia di tipo 'file' a partire dal form.
+    Ritorna (file_path, caricato) dove caricato è (data, mime) da salvare o None.
+    Ordine: file appena caricato > file scelto da static/audio/ > file già
+    caricato in precedenza (resta com'è). ValueError se non c'è nessuna sorgente."""
+    nuovo = _leggi_audio_caricato()
+    if nuovo:
+        data, mime, nome = nuovo
+        return nome, (data, mime)
+    file_path = request.form.get("file_path", "").strip()
+    if file_path:
+        if file_path not in db.get_file_audio_disponibili():
+            raise ValueError("File non valido o non trovato in static/audio/.")
+        return file_path, None
+    if traccia and db.get_audio_caricato(traccia["id"], con_dati=False):
+        return traccia["file_path"], None
+    raise ValueError("Carica un file audio oppure scegline uno da static/audio/.")
+
+
+@app.errorhandler(413)
+def _richiesta_troppo_grande(_errore):
+    """Upload oltre MAX_CONTENT_LENGTH: messaggio leggibile invece della pagina 413."""
+    if request.path.startswith("/audio/"):
+        mb = app.config["MAX_CONTENT_LENGTH"] // (1024 * 1024)
+        flash(f"File troppo grande (massimo {mb} MB). Prova un MP3 o un OGG.")
+        return redirect(request.path)
+    return _pagina_errore_http(_errore)
+
+
 @app.route("/audio")
 @solo_master
 def audio_lista():
     tag_filtro = request.args.get("tag")
     tracce = db.get_all_tracce_audio(tag=tag_filtro)
     tag_disponibili = db.get_tutti_tag_audio()
+    caricati = db.get_versioni_audio_caricati()
+    for t in tracce:
+        t["caricato"] = t["id"] in caricati
+        t["n_marcatori"] = len(db.get_marcatori(t))
+        if t.get("tipo_sorgente") == "file":
+            t["url_file"] = _url_file_audio(t, caricati.get(t["id"]))
     return render_template(
         "audio_lista.html",
         active="audio",
@@ -1382,10 +1456,10 @@ def audio_nuova():
     if request.method == "POST":
         tipo_sorgente = request.form.get("tipo_sorgente", "youtube")
         if tipo_sorgente == "file":
-            file_path = request.form.get("file_path", "").strip()
-            disponibili = db.get_file_audio_disponibili()
-            if not file_path or file_path not in disponibili:
-                flash("File non valido o non trovato in static/audio/.")
+            try:
+                file_path, caricato = _sorgente_file_da_form()
+            except ValueError as e:
+                flash(str(e))
                 return redirect(url_for("audio_nuova"))
             traccia_id = db.add_traccia_audio(
                 nome=request.form["nome"],
@@ -1398,6 +1472,11 @@ def audio_nuova():
                 location_id=request.form.get("location_id") or None,
                 quest_id=request.form.get("quest_id") or None,
             )
+            if caricato:
+                db.salva_audio_caricato(traccia_id, *caricato)
+                _salva_tag_da_form(traccia_id, request.form.get("tag", ""))
+                flash("Brano caricato. Ora puoi segnare i marcatori.")
+                return redirect(url_for("audio_marcatori", traccia_id=traccia_id))
         else:
             traccia_id = db.add_traccia_audio(
                 nome=request.form["nome"],
@@ -1424,6 +1503,8 @@ def audio_nuova():
         traccia=None,
         tag_attuali="",
         file_audio_disponibili=file_audio_disponibili,
+        caricato=None,
+        max_upload_mb=app.config["MAX_CONTENT_LENGTH"] // (1024 * 1024),
     )
 
 
@@ -1444,12 +1525,15 @@ def audio_modifica(traccia_id):
             location_id=_int_or_none(request.form.get("location_id")),
             quest_id=_int_or_none(request.form.get("quest_id")),
         )
+        caricato = None
+        scelto_da_static = False
         if tipo_sorgente == "file":
-            file_path = request.form.get("file_path", "").strip()
-            disponibili = db.get_file_audio_disponibili()
-            if not file_path or file_path not in disponibili:
-                flash("File non valido o non trovato in static/audio/.")
+            try:
+                file_path, caricato = _sorgente_file_da_form(traccia)
+            except ValueError as e:
+                flash(str(e))
                 return redirect(url_for("audio_modifica", traccia_id=traccia_id))
+            scelto_da_static = not caricato and bool(request.form.get("file_path", "").strip())
             campi["file_path"] = file_path
             campi["youtube_id"] = None
             campi["timestamp_inizio"] = 0
@@ -1458,6 +1542,11 @@ def audio_modifica(traccia_id):
             campi["timestamp_inizio"] = _int_o(request.form.get("timestamp_inizio"), 0)
             campi["file_path"] = None
         db.update_traccia_audio(traccia_id, **campi)
+        if caricato:
+            db.salva_audio_caricato(traccia_id, *caricato)
+        elif scelto_da_static or tipo_sorgente != "file":
+            # La traccia non usa più il file caricato: si libera spazio nel DB.
+            db.elimina_audio_caricato(traccia_id)
         _salva_tag_da_form(traccia_id, request.form.get("tag", ""))
         return redirect(url_for("audio_lista"))
 
@@ -1474,6 +1563,8 @@ def audio_modifica(traccia_id):
         traccia=traccia,
         tag_attuali=tag_attuali,
         file_audio_disponibili=file_audio_disponibili,
+        caricato=db.get_audio_caricato(traccia_id, con_dati=False),
+        max_upload_mb=app.config["MAX_CONTENT_LENGTH"] // (1024 * 1024),
     )
 
 
@@ -1482,6 +1573,96 @@ def audio_modifica(traccia_id):
 def audio_elimina(traccia_id):
     db.delete_traccia_audio(traccia_id)
     return redirect(url_for("audio_lista"))
+
+
+@app.route("/audio/<int:traccia_id>/file")
+@solo_master
+def audio_file(traccia_id):
+    """I byte di una traccia di tipo file, per il player del copione e l'editor
+    dei marcatori: dal DB se caricata dall'app, altrimenti da static/audio/.
+    Il browser la scarica una volta intera (niente Range): l'URL porta ?v=<versione>,
+    quindi può restare in cache a lungo."""
+    traccia = db.get_traccia_audio(traccia_id)
+    if not traccia or traccia.get("tipo_sorgente") != "file":
+        abort(404)
+    caricato = db.get_audio_caricato(traccia_id)
+    if caricato:
+        mime = caricato["mime"] if caricato["mime"] in _MIME_AUDIO_CONSENTITI else "application/octet-stream"
+        response = make_response(bytes(caricato["data"]))
+        response.headers.set("Content-Type", mime)
+        response.set_etag(f"audio-{traccia_id}-{caricato['versione']}-{caricato['dimensione']}")
+        # Range: i lettori <audio> della lista tracce ne hanno bisogno per il seek
+        response = response.make_conditional(request, accept_ranges=True,
+                                              complete_length=caricato["dimensione"])
+    else:
+        file_path = traccia.get("file_path")
+        if not file_path or file_path not in db.get_file_audio_disponibili():
+            abort(404)
+        # conditional=True gestisce già ETag e Range
+        response = send_from_directory(os.path.join(app.static_folder, "audio"), file_path, conditional=True)
+    response.headers.set("X-Content-Type-Options", "nosniff")
+    # private: solo il browser del master, mai cache condivise
+    response.headers.set("Cache-Control", "private, max-age=31536000")
+    return response
+
+
+def _valida_marcatori(grezzi):
+    """Valida la lista dei marcatori inviata dall'editor. Ritorna la lista pulita
+    o solleva ValueError. Ogni marcatore: nome (unico, è quello che @cue richiama),
+    tempo in secondi, loop_da facoltativo (inizio del pezzo da ripetere in attesa)."""
+    if not isinstance(grezzi, list) or len(grezzi) > 100:
+        raise ValueError("Lista marcatori non valida.")
+    puliti, nomi = [], set()
+    for m in grezzi:
+        if not isinstance(m, dict):
+            raise ValueError("Marcatore non valido.")
+        nome = str(m.get("nome") or "").strip()[:60]
+        if not nome:
+            raise ValueError("Ogni marcatore ha bisogno di un nome.")
+        if nome.lower() in nomi:
+            raise ValueError(f"Il nome '{nome}' è usato due volte: @cue non saprebbe quale scegliere.")
+        nomi.add(nome.lower())
+        try:
+            tempo = round(float(m.get("tempo")), 3)
+            loop_da = m.get("loop_da")
+            loop_da = None if loop_da in (None, "") else round(float(loop_da), 3)
+        except (TypeError, ValueError):
+            raise ValueError(f"Tempi non validi per '{nome}'.")
+        if not (0 <= tempo <= 6 * 3600):
+            raise ValueError(f"Tempo fuori dal brano per '{nome}'.")
+        if loop_da is not None and not (0 <= loop_da <= tempo - 0.1):
+            raise ValueError(f"Per '{nome}' l'inizio del loop deve stare prima del marcatore.")
+        puliti.append({"nome": nome, "tempo": tempo, "loop_da": loop_da})
+    return sorted(puliti, key=lambda m: m["tempo"])
+
+
+@app.route("/audio/<int:traccia_id>/marcatori", methods=["GET", "POST"])
+@solo_master
+def audio_marcatori(traccia_id):
+    traccia = db.get_traccia_audio(traccia_id)
+    if not traccia:
+        if request.method == "POST":
+            return jsonify({"errore": "Traccia non trovata."}), 404
+        flash("Traccia non trovata.")
+        return redirect(url_for("audio_lista"))
+    if request.method == "POST":
+        try:
+            marcatori = _valida_marcatori((request.get_json(silent=True) or {}).get("marcatori"))
+        except ValueError as e:
+            return jsonify({"errore": str(e)}), 400
+        db.set_marcatori(traccia_id, marcatori)
+        return jsonify({"marcatori": marcatori})
+    if traccia.get("tipo_sorgente") != "file":
+        flash("I marcatori funzionano solo con i brani caricati o i file audio, non con YouTube.")
+        return redirect(url_for("audio_modifica", traccia_id=traccia_id))
+    caricato = db.get_audio_caricato(traccia_id, con_dati=False)
+    return render_template(
+        "audio_marcatori.html",
+        active="audio",
+        traccia=traccia,
+        marcatori=db.get_marcatori(traccia),
+        url_file=_url_file_audio(traccia, caricato["versione"] if caricato else None),
+    )
 
 
 @app.route("/audio/tag")

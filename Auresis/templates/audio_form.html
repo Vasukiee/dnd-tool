@@ -6,7 +6,7 @@
     <h1 class="page-title">{% if traccia %}Modifica traccia{% else %}Nuova traccia{% endif %}</h1>
 </div>
 
-<form method="post" class="form-grid"
+<form method="post" class="form-grid" enctype="multipart/form-data"
       action="{{ url_for('audio_modifica', traccia_id=traccia.id) if traccia else url_for('audio_nuova') }}">
     <div class="form-field">
         <label>Nome</label>
@@ -38,7 +38,7 @@
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
                 <input type="radio" name="tipo_sorgente" value="file"
                        {% if traccia and traccia.tipo_sorgente == 'file' %}checked{% endif %}
-                       onchange="aggiornaSorgente(this.value)"> File audio (static/audio/)
+                       onchange="aggiornaSorgente(this.value)"> File audio (caricato o da static/audio/)
             </label>
         </div>
     </div>
@@ -64,19 +64,35 @@
 
     <div id="blocco-file" {% if not traccia or traccia.tipo_sorgente != 'file' %}style="display:none;"{% endif %}>
         <div class="form-field">
-            <label>File audio</label>
+            <label>Carica un brano</label>
+            {% if caricato %}
+            <p class="page-meta">
+                Brano caricato: <strong>{{ traccia.file_path }}</strong>
+                ({{ '%.1f' | format(caricato.dimensione / 1048576) }} MB).
+                Scegli un altro file solo se vuoi sostituirlo.
+            </p>
+            {% endif %}
+            <input type="file" name="file_audio" accept=".mp3,.ogg,.oga,.m4a,.aac,.wav,.flac,.webm,audio/*">
+            <p class="form__hint">
+                MP3, OGG, M4A, WAV o FLAC, massimo {{ max_upload_mb }} MB. Il brano viene salvato nel database,
+                quindi resta anche su Render. Per il loop d'attesa e il timer del copione segna poi i
+                <em>marcatori</em>{% if traccia %} (<a href="{{ url_for('audio_marcatori', traccia_id=traccia.id) }}">apri l'editor</a>){% endif %}.
+            </p>
+        </div>
+        <div class="form-field">
+            <label>…oppure un file già in static/audio/</label>
             {% if file_audio_disponibili %}
             <select name="file_path">
                 <option value="">— scegli un file —</option>
                 {% for f in file_audio_disponibili %}
-                <option value="{{ f }}" {% if traccia and traccia.file_path == f %}selected{% endif %}>{{ f }}</option>
+                <option value="{{ f }}" {% if traccia and traccia.file_path == f and not caricato %}selected{% endif %}>{{ f }}</option>
                 {% endfor %}
             </select>
             {% else %}
             <select name="file_path" disabled>
                 <option value="">— nessun file disponibile —</option>
             </select>
-            <p class="page-meta">Nessun file trovato in static/audio/ — aggiungi un file lì e ricarica la pagina.</p>
+            <p class="page-meta">Nessun file in static/audio/: carica il brano qui sopra.</p>
             {% endif %}
         </div>
     </div>

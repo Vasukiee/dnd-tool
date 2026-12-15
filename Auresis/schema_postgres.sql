@@ -164,6 +164,19 @@ ALTER TABLE quest ADD COLUMN IF NOT EXISTS visibile_giocatrice INTEGER DEFAULT 0
 ALTER TABLE tracce_audio ALTER COLUMN youtube_id DROP NOT NULL;
 ALTER TABLE tracce_audio ADD COLUMN IF NOT EXISTS tipo_sorgente TEXT NOT NULL DEFAULT 'youtube' CHECK (tipo_sorgente IN ('youtube', 'file'));
 ALTER TABLE tracce_audio ADD COLUMN IF NOT EXISTS file_path TEXT;
+ALTER TABLE tracce_audio ADD COLUMN IF NOT EXISTS marcatori TEXT; -- JSON: [{"nome", "tempo", "loop_da"}]
+
+-- FILE AUDIO CARICATI DALL'APP (byte separati da tracce_audio: le liste non li leggono)
+CREATE TABLE IF NOT EXISTS audio_caricati (
+    traccia_id INTEGER PRIMARY KEY REFERENCES tracce_audio(id) ON DELETE CASCADE,
+    data       BYTEA NOT NULL,
+    mime       TEXT NOT NULL,
+    dimensione INTEGER NOT NULL,
+    caricato_il TIMESTAMP DEFAULT NOW()
+);
+-- Solo il server (ruolo proprietario) li legge: niente accesso dalla REST API di Supabase.
+ALTER TABLE audio_caricati ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON audio_caricati FROM anon, authenticated;
 
 -- TAG AUDIO (sistema many-to-many)
 -- NOTA: tracce_audio.categoria è mantenuta ma non più scritta da nuovo codice.
