@@ -209,7 +209,7 @@
         <!-- Luogo e lavagna di ogni scena: lo sfondo si sceglie nella pagina del luogo -->
         {% if scene_numeri %}
         <div class="panel-section">
-            <p class="panel-title">Scene: luogo, esche, lavagna e orologio</p>
+            <p class="panel-title">Scene: luogo, esche, lavagna, orologio e solo GIF</p>
             <div style="display: flex; flex-direction: column; gap: 10px;">
                 {% for s in scene_numeri %}
                 <div>
@@ -240,6 +240,10 @@
                         <label style="font-size: 0.72rem; color: var(--bone-dim); display: flex; gap: 5px; align-items: center; padding-left: 18px;"
                                title="Quando l'orologio passa la soglia suona da sola la sirena del cambio, nella player view e nella vista live">
                             <input type="checkbox" name="orologio_sirena" value="1" {% if s in scene_orologio and scene_orologio[s].sirena %}checked{% endif %}> Sirena oltre la soglia
+                        </label>
+                        <label style="font-size: 0.72rem; color: var(--bone-dim); display: flex; gap: 5px; align-items: center;"
+                               title="Nella player view sparisce tutta l'HUD degli indizi (grafo, lista, lavagna, orologio) e resta solo lo sfondo della scena a schermo intero. Pensata per il finale.">
+                            <input type="checkbox" name="solo_gif" value="1" {% if s in scene_solo_gif %}checked{% endif %}> Solo GIF (nasconde l'HUD)
                         </label>
                         {% if scene_gifs.get(s) %}
                         <label style="font-size: 0.72rem; color: var(--bone-dim); display: flex; gap: 5px; align-items: center;">

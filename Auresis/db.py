@@ -1998,6 +1998,8 @@ def assicura_colonne_lavagna(force=False):
     cur.execute("ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS lavagna TEXT")
     cur.execute("ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS lavagna_versione INTEGER NOT NULL DEFAULT 0")
     cur.execute("ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS lavagna_aperta BOOLEAN NOT NULL DEFAULT FALSE")
+    # Scena "solo GIF": stessa famiglia di segni di scena della lavagna.
+    cur.execute("ALTER TABLE scene_indagine ADD COLUMN IF NOT EXISTS solo_gif BOOLEAN NOT NULL DEFAULT FALSE")
     conn.commit()
     cur.close()
     conn.close()
@@ -2258,7 +2260,7 @@ def get_scene_gifs(indagine_id):
     conn = get_connection()
     cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
     cur.execute(
-        f"""SELECT numero_scena, gif_url, location_id, lavagna,
+        f"""SELECT numero_scena, gif_url, location_id, lavagna, solo_gif,
                   (gif_data IS NOT NULL) AS has_file,
                   {_sql_epoch("gif_data_aggiornata")} AS versione
            FROM scene_indagine WHERE indagine_id = %s""",
@@ -2272,6 +2274,7 @@ def get_scene_gifs(indagine_id):
             "gif_url": row["gif_url"],
             "location_id": row["location_id"],
             "lavagna": bool(row["lavagna"]),
+            "solo_gif": bool(row["solo_gif"]),
             "has_file": row["has_file"],
             "versione": row["versione"],
         }
@@ -2387,6 +2390,37 @@ def set_scena_lavagna(indagine_id, numero_scena, lavagna):
     conn.commit()
     cur.close()
     conn.close()
+
+
+def set_scena_solo_gif(indagine_id, numero_scena, solo_gif):
+    """Marca una scena come "solo GIF": nella player view resta solo lo sfondo."""
+    assicura_colonne_lavagna()
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute(
+        """INSERT INTO scene_indagine (indagine_id, numero_scena, solo_gif)
+           VALUES (%s, %s, %s)
+           ON CONFLICT (indagine_id, numero_scena)
+           DO UPDATE SET solo_gif = EXCLUDED.solo_gif""",
+        (indagine_id, numero_scena, bool(solo_gif)),
+    )
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
+def scena_e_solo_gif(indagine_id, numero_scena):
+    assicura_colonne_lavagna()
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT solo_gif FROM scene_indagine WHERE indagine_id = %s AND numero_scena = %s",
+        (indagine_id, numero_scena),
+    )
+    row = cur.fetchone()
+    cur.close()
+    conn.close()
+    return bool(row and row[0])
 
 
 def toggle_punto_extra_esaminato(cronologia_id, chiave):

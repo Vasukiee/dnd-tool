@@ -334,6 +334,11 @@ ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS lavagna_versione INTEGE
 -- solo entrando in una scena marcata lavagna, e il copione lo commuta ovunque.
 ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS lavagna_aperta BOOLEAN NOT NULL DEFAULT FALSE;
 
+-- Scena "solo GIF" (di solito il finale): nella player view sparisce tutta
+-- l'HUD degli indizi e resta solo lo sfondo animato, a schermo intero.
+-- Aggiunta anche a runtime da db.assicura_colonne_lavagna.
+ALTER TABLE scene_indagine ADD COLUMN IF NOT EXISTS solo_gif BOOLEAN NOT NULL DEFAULT FALSE;
+
 -- Migrazione per testo dei copioni salvato nel database
 ALTER TABLE sessioni_copioni ADD COLUMN IF NOT EXISTS testo_md TEXT;
 

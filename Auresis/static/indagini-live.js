@@ -85,9 +85,10 @@
     // Tutte le scene presenti (da TUTTI i nodi, non solo radici) — usata da disegnaScene
     // e da aggiornaBottoneAvanza/avanzaScena per rilevare scene con soli nodi-figli.
     const tutteLeScene = listaTutteLeScene(NODI);
-    // "Avanza →" passa anche dalle scene lavagna, che spesso non hanno indizi
-    // (il layout del grafo invece usa solo le scene con nodi)
-    const sceneNavigabili = [...new Set(tutteLeScene.concat(RAW.scene_lavagna || []))].sort((a, b) => a - b);
+    // "Avanza →" passa anche dalle scene lavagna e "solo GIF", che spesso non
+    // hanno indizi (il layout del grafo invece usa solo le scene con nodi)
+    const sceneNavigabili = [...new Set(tutteLeScene
+        .concat(RAW.scene_lavagna || [], RAW.scene_solo_gif || []))].sort((a, b) => a - b);
 
     // --- Dagre layout ---
     const g = new dagre.graphlib.Graph();

@@ -27,12 +27,19 @@
 
     let currentBgImg = null;
     let bgTimeout = null;
+    let soloGifAttiva = false;
+
+    // Lo sfondo cambia aspetto (niente oscuramento, intero, pixel netti) solo
+    // insieme all'immagine nuova: così quello uscente non lampeggia in chiaro.
+    function applicaSoloGifSfondo() {
+        graphSceneBg.classList.toggle("solo-gif", soloGifAttiva);
+    }
 
     function aggiornaSfondoScena(nuovaScena) {
         const img = SCENE_GIFS[String(nuovaScena)];
         const targetUrl = img ? `url(${JSON.stringify(img)})` : `url(${JSON.stringify(window.INDAGINI_PLAYER_CONFIG.defaultBackgroundUrl)})`;
         
-        if (targetUrl === currentBgImg) return;
+        if (targetUrl === currentBgImg) { applicaSoloGifSfondo(); return; }
         currentBgImg = targetUrl;
         
         clearTimeout(bgTimeout);
@@ -43,12 +50,14 @@
             bgTimeout = setTimeout(() => {
                 if (currentBgImg === targetUrl) {
                     graphSceneBg.style.backgroundImage = targetUrl;
+                    applicaSoloGifSfondo();
                     graphSceneBg.classList.add("attivo");
                     graphSceneOverlay.classList.add("attivo");
                 }
             }, 600);
         } else {
             graphSceneBg.style.backgroundImage = targetUrl;
+            applicaSoloGifSfondo();
             graphSceneBg.classList.add("attivo");
             graphSceneOverlay.classList.add("attivo");
         }
@@ -100,6 +109,19 @@
     }
 
     aggiornaPuntiInteresse(RAW.punti_interesse);
+
+    // --- Scena "solo GIF" ---
+    // Il server spegne già lista, orologio e lavagna; qui si nasconde il
+    // resto dell'HUD e lo sfondo resta da solo a schermo intero.
+    const playerWrapper = document.querySelector(".player-wrapper");
+    function aggiornaSoloGif(attiva) {
+        soloGifAttiva = Boolean(attiva);
+        playerWrapper.classList.toggle("player--solo-gif", Boolean(attiva));
+        // Anche barra laterale e palette comandi del sito: in screenshare
+        // deve vedersi soltanto la GIF.
+        document.documentElement.classList.toggle("player-solo-gif", Boolean(attiva));
+    }
+    aggiornaSoloGif(RAW.solo_gif);
 
     // --- Orologio di scena ---
     const orologio = window.IndaginiOrologio.crea(document.getElementById("orologioScena"), {
@@ -888,6 +910,8 @@
                 SCENE_GIFS = data.scene_gifs;
             }
             aggiornaPuntiInteresse(data.punti_interesse);
+            aggiornaSoloGif(data.solo_gif);
+            if (data.solo_gif && nodoDetailId !== null) chiudiDettaglio();
             orologio.aggiorna(data.orologio, data.scena_corrente);
 
             const nuoviScopertiIds = new Set(data.scoperti_ids.map(Number));
@@ -917,6 +941,9 @@
             if (nuovaScena !== scenaCorrente) {
                 cambiato = true;
                 aggiornaSfondoScena(nuovaScena);
+            } else {
+                // Segno "solo GIF" cambiato sulla scena in corso
+                applicaSoloGifSfondo();
             }
 
             // La lavagna si aggiorna a ogni giro: le sue modifiche non
