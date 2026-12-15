@@ -92,7 +92,7 @@
                     <label>Cosa si può esaminare</label>
                     <input type="text" name="punto_interesse" id="edit_punto_interesse" maxlength="60"
                            placeholder="es. La scrivania">
-                    <span style="font-size:0.68rem;color:var(--bone-dim);line-height:1.35;">Visibile ai giocatori nella lista "Da esaminare". Vuoto per gli indizi dedotti.</span>
+                    <span style="font-size:0.68rem;color:var(--bone-dim);line-height:1.35;">Visibile ai giocatori nella lista "Da esaminare". Se vuoto, in lista compare il titolo (le rivelazioni invece restano fuori).</span>
                 </div>
                 <div class="form-field">
                     <label>Descrizione</label>
@@ -154,7 +154,7 @@
                 <div class="form-field">
                     <label>Cosa si può esaminare</label>
                     <input type="text" name="punto_interesse" maxlength="60" placeholder="es. La scrivania">
-                    <span style="font-size:0.68rem;color:var(--bone-dim);line-height:1.35;">Visibile ai giocatori nella lista "Da esaminare". Vuoto per gli indizi dedotti.</span>
+                    <span style="font-size:0.68rem;color:var(--bone-dim);line-height:1.35;">Visibile ai giocatori nella lista "Da esaminare". Se vuoto, in lista compare il titolo (le rivelazioni invece restano fuori).</span>
                 </div>
                 <div class="form-field">
                     <label>Descrizione</label>
@@ -209,7 +209,7 @@
         <!-- Luogo e lavagna di ogni scena: lo sfondo si sceglie nella pagina del luogo -->
         {% if scene_numeri %}
         <div class="panel-section">
-            <p class="panel-title">Scene: luogo, esche, lavagna, orologio e solo GIF</p>
+            <p class="panel-title">Scene: luogo, esche, lavagna, orologio, alba e solo GIF</p>
             <div style="display: flex; flex-direction: column; gap: 10px;">
                 {% for s in scene_numeri %}
                 <div>
@@ -242,7 +242,18 @@
                             <input type="checkbox" name="orologio_sirena" value="1" {% if s in scene_orologio and scene_orologio[s].sirena %}checked{% endif %}> Sirena oltre la soglia
                         </label>
                         <label style="font-size: 0.72rem; color: var(--bone-dim); display: flex; gap: 5px; align-items: center;"
-                               title="Nella player view sparisce tutta l'HUD degli indizi (grafo, lista, lavagna, orologio) e resta solo lo sfondo della scena a schermo intero. Pensata per il finale.">
+                               title="L'alba è il tempo della partita, non di una scena: si accende entrando qui e resta accesa nelle scene dopo, anche insieme all'orologio. Avanza solo a mano (@tempo nel copione, +1/−1 nella vista live), si spegne con @tempo-reset. In player view è la luce dello sfondo, dall'alba fredda al sole alto. In ritardo da soglia tacche in su.">
+                            <input type="checkbox" name="alba_inizio" value="1" {% if s in scene_alba %}checked{% endif %}> L'alba parte qui
+                            <span style="margin-left: 6px;">soglia</span>
+                            <input type="number" name="alba_soglia" min="1" max="6" value="{{ scene_alba[s].soglia or '' if s in scene_alba else '' }}"
+                                   style="width: 3.6em; font-size: 0.72rem; padding: 2px 4px;">
+                        </label>
+                        <label style="font-size: 0.72rem; color: var(--bone-dim); display: flex; gap: 5px; align-items: center; padding-left: 18px;"
+                               title="A ogni tacca dell'alba suona la sirena del cambio, nella player view e nella vista live">
+                            <input type="checkbox" name="alba_sirena" value="1" {% if s in scene_alba and scene_alba[s].sirena %}checked{% endif %}> Sirena a ogni tacca dell'alba
+                        </label>
+                        <label style="font-size: 0.72rem; color: var(--bone-dim); display: flex; gap: 5px; align-items: center;"
+                               title="Nella player view sparisce tutta l'HUD degli indizi (grafo, lista, lavagna, orologio, alba) e resta solo lo sfondo della scena a schermo intero. Pensata per il finale.">
                             <input type="checkbox" name="solo_gif" value="1" {% if s in scene_solo_gif %}checked{% endif %}> Solo GIF (nasconde l'HUD)
                         </label>
                         {% if scene_gifs.get(s) %}

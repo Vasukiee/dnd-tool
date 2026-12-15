@@ -119,15 +119,17 @@
          data-nome="{{ t.nome }}"
          data-tags="{{ (t.tags or []) | join(', ') }}"
          data-note="{{ t.note or '' }}"
-         data-file-path="{{ t.file_path or '' }}"
+         data-audio-src="{{ t.url_file or '' }}"
+         data-caricato="{{ 1 if t.caricato else 0 }}"
          data-youtube-id="{{ t.youtube_id or '' }}"
          data-timestamp="{{ t.timestamp_inizio or 0 }}"
          style="cursor: pointer;">
         <div class="card--audio__embed">
             {% if t.tipo_sorgente == 'file' %}
             <div class="audio-player">
-                <audio class="audio-player__audio" preload="metadata"
-                       src="{{ url_for('static', filename='audio/' + t.file_path) }}"></audio>
+                {# I brani caricati stanno nel DB e arrivano interi: niente preload, si scaricano solo al play #}
+                <audio class="audio-player__audio" preload="{{ 'none' if t.caricato else 'metadata' }}"
+                       src="{{ t.url_file }}"></audio>
                 <button class="audio-player__play" type="button" aria-label="Play/Pausa"></button>
                 <span class="audio-player__time">0:00 / --:--</span>
                 <div class="audio-player__progress">
@@ -165,6 +167,10 @@
             {% endif %}
             <div class="card__footer">
                 <a href="{{ url_for('audio_modifica', traccia_id=t.id) }}" class="btn btn--ghost" style="font-size:0.7rem; padding:6px 12px;">Modifica</a>
+                {% if t.tipo_sorgente == 'file' %}
+                <a href="{{ url_for('audio_marcatori', traccia_id=t.id) }}" class="btn btn--ghost" style="font-size:0.7rem; padding:6px 12px;"
+                   title="Segna i punti del brano da agganciare al copione con @cue">Marcatori{% if t.n_marcatori %} ({{ t.n_marcatori }}){% endif %}</a>
+                {% endif %}
                 <form method="post" action="{{ url_for('audio_elimina', traccia_id=t.id) }}"
                       onsubmit="return confirm('Eliminare questa traccia?');">
                     <button type="submit" class="btn btn--danger" style="font-size:0.7rem; padding:6px 12px;">Elimina</button>
@@ -211,7 +217,7 @@
         var nome      = card.dataset.nome;
         var tagsStr   = card.dataset.tags;
         var note      = card.dataset.note;
-        var filePath  = card.dataset.filePath;
+        var audioSrc  = card.dataset.audioSrc;
         var youtubeId = card.dataset.youtubeId;
         var timestamp = card.dataset.timestamp || 0;
 
@@ -237,7 +243,7 @@
             var playerDiv = document.createElement('div');
             playerDiv.className = 'audio-player';
             playerDiv.innerHTML =
-                '<audio class="audio-player__audio" preload="metadata" src="/static/audio/' + filePath + '"></audio>' +
+                '<audio class="audio-player__audio" preload="metadata"></audio>' +
                 '<button class="audio-player__play" type="button" aria-label="Play/Pausa"></button>' +
                 '<span class="audio-player__time">0:00 / --:--</span>' +
                 '<div class="audio-player__progress"><div class="audio-player__bar">' +
@@ -245,6 +251,7 @@
                 '</div></div>' +
                 '<button class="audio-player__vol" type="button" aria-label="Muto/Volume"></button>' +
                 '<input class="audio-player__vol-slider" type="range" min="0" max="1" step="0.02" value="1" aria-label="Volume">';
+            playerDiv.querySelector('audio').src = audioSrc;
             embedEl.appendChild(playerDiv);
             window.AudioPlayer.init(playerDiv);
         } else {

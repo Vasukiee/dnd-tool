@@ -5,8 +5,11 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
+import time
 
 import psycopg2
+import psycopg2.extensions
 import psycopg2.extras
 import psycopg2.pool
 from dotenv import load_dotenv
@@ -18,6 +21,12 @@ DATABASE_URL = os.environ.get("DATABASE_URL")
 def is_sqlite():
     return not bool(DATABASE_URL)
 
+def percorso_sqlite():
+    """File del database locale. SQLITE_PATH lo sposta altrove (i test usano
+    un file temporaneo, così non toccano mai la campagna vera)."""
+    return os.environ.get("SQLITE_PATH") or os.path.join(os.path.dirname(__file__), "campagna.db")
+
+
 def get_storage_mode():
     """Ritorna 'disk' o 'db'. Se non settato, default: 'disk' per SQLite, 'db' per Postgres."""
     mode = os.environ.get("STORAGE_MODE")
@@ -26,11 +35,71 @@ def get_storage_mode():
     return "disk" if is_sqlite() else "db"
 
 _pg_pool = None
+_pg_pool_lock = threading.Lock()
+# Quando ogni connessione è tornata al pool: id(conn) -> time.monotonic().
+# Una connessione usata da poco è sicuramente viva e non serve il SELECT 1.
+_ultimo_uso_conn = {}
+_PING_DOPO_INATTIVITA_S = 20
+_POOL_MIN = 2
+_POOL_MAX = 5
 _indici_performance_assicurati = False
 _quest_locations_assicurata = False
 _punto_interesse_assicurato = False
 _lavagna_assicurata = False
 _orologio_assicurato = False
+_audio_caricati_assicurato = False
+
+
+# --- Diagnostica dei tempi (solo con DEBUG_TIMING=1) -------------------------
+# Per ogni richiesta somma il tempo speso a prendere la connessione dal pool
+# e a eseguire le query, per distinguere database da CPU Python.
+TIMING_ATTIVO = os.environ.get("DEBUG_TIMING") == "1"
+_timing = threading.local()
+
+
+def timing_inizia():
+    _timing.query = 0
+    _timing.db_s = 0.0
+    _timing.pool_s = 0.0
+
+
+def timing_totali():
+    return (getattr(_timing, "query", 0), getattr(_timing, "db_s", 0.0),
+            getattr(_timing, "pool_s", 0.0))
+
+
+class _CursoreCronometrato:
+    """Delega al cursore vero e cronometra execute/executemany."""
+
+    def __init__(self, cur):
+        self._cur = cur
+
+    def _cronometra(self, metodo, *args, **kwargs):
+        t0 = time.perf_counter()
+        try:
+            return metodo(*args, **kwargs)
+        finally:
+            _timing.query = getattr(_timing, "query", 0) + 1
+            _timing.db_s = getattr(_timing, "db_s", 0.0) + (time.perf_counter() - t0)
+
+    def execute(self, *args, **kwargs):
+        return self._cronometra(self._cur.execute, *args, **kwargs)
+
+    def executemany(self, *args, **kwargs):
+        return self._cronometra(self._cur.executemany, *args, **kwargs)
+
+    def __enter__(self):
+        self._cur.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        return self._cur.__exit__(*exc)
+
+    def __iter__(self):
+        return iter(self._cur)
+
+    def __getattr__(self, name):
+        return getattr(self._cur, name)
 
 
 class _ConnessioneDalPool:
@@ -48,36 +117,136 @@ class _ConnessioneDalPool:
     def close(self):
         if not self._restituita:
             self._restituita = True
+            _ultimo_uso_conn[id(self._conn)] = time.monotonic()
             self._pool.putconn(self._conn)
+
+    def cursor(self, *args, **kwargs):
+        cur = self._conn.cursor(*args, **kwargs)
+        return _CursoreCronometrato(cur) if TIMING_ATTIVO else cur
 
     def __getattr__(self, name):
         return getattr(self._conn, name)
 
 
-def _get_pg_connection():
-    """Preleva una connessione dal pool, scartando quelle morte (pre-ping)."""
+def _crea_pool():
+    # Il pool tiene da parte al massimo `minconn` connessioni libere: quelle in
+    # più, restituite, vengono chiuse e la volta dopo se ne apre una nuova
+    # (TCP + TLS + login verso Supabase, centinaia di ms). Con 1 bastava che due
+    # richieste si sovrapponessero per pagare una connessione nuova. 2 per
+    # worker coprono le sovrapposizioni normali senza avvicinarsi al limite di
+    # connessioni del pooler, anche durante un deploy (vecchia + nuova istanza).
+    return psycopg2.pool.ThreadedConnectionPool(_POOL_MIN, _POOL_MAX, DATABASE_URL)
+
+
+def _preleva_dal_pool():
+    """Preleva una connessione viva dal pool (connessione psycopg2 grezza).
+
+    Il controllo con SELECT 1 costa un viaggio al database a ogni prelievo,
+    quindi si fa solo se la connessione è rimasta ferma più di
+    _PING_DOPO_INATTIVITA_S secondi (il server può averla chiusa per idle)."""
     global _pg_pool
     if _pg_pool is None:
-        _pg_pool = psycopg2.pool.ThreadedConnectionPool(1, 5, DATABASE_URL)
+        with _pg_pool_lock:
+            if _pg_pool is None:
+                _pg_pool = _crea_pool()
     for _ in range(2):
         conn = _pg_pool.getconn()
         try:
-            with conn.cursor() as cur:
-                cur.execute("SELECT 1")
-            return _ConnessioneDalPool(conn, _pg_pool)
+            if conn.closed:
+                raise psycopg2.InterfaceError("connessione chiusa")
+            ultimo = _ultimo_uso_conn.get(id(conn))
+            if ultimo is None or time.monotonic() - ultimo > _PING_DOPO_INATTIVITA_S:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT 1")
+            return conn
         except psycopg2.Error:
             # connessione chiusa lato server (idle timeout): la scartiamo e riproviamo
-            _pg_pool.putconn(conn, close=True)
-    return _ConnessioneDalPool(_pg_pool.getconn(), _pg_pool)
+            _scarta_connessione(conn)
+    return _pg_pool.getconn()
+
+
+def _scarta_connessione(conn):
+    _ultimo_uso_conn.pop(id(conn), None)
+    _pg_pool.putconn(conn, close=True)
+
+
+def _restituisci_al_pool(conn):
+    """Rimette la connessione nel pool; putconn() annulla l'eventuale
+    transazione aperta. Se la connessione è rotta, la scarta."""
+    try:
+        _ultimo_uso_conn[id(conn)] = time.monotonic()
+        _pg_pool.putconn(conn)
+    except psycopg2.Error:
+        try:
+            _scarta_connessione(conn)
+        except Exception:
+            pass
+
+
+# --- Una connessione per richiesta HTTP --------------------------------------
+# Durante una richiesta tutte le funzioni di questo modulo usano la stessa
+# connessione: invece di prenderla e restituirla al pool (con un ROLLBACK, cioè
+# un viaggio al database) a ogni funzione, la si restituisce una volta sola
+# alla fine. app.py chiama richiesta_inizia()/richiesta_finisci(); fuori da una
+# richiesta (script, avvio) ogni funzione prende e restituisce la sua.
+_richiesta = threading.local()
+
+
+def richiesta_inizia():
+    richiesta_finisci()  # per sicurezza, se la richiesta precedente non ha chiuso
+    _richiesta.attiva = True
+
+
+def richiesta_finisci():
+    conn = getattr(_richiesta, "conn", None)
+    _richiesta.attiva = False
+    _richiesta.conn = None
+    if conn is not None:
+        _restituisci_al_pool(conn)
+
+
+class _ConnessioneDellaRichiesta(_ConnessioneDalPool):
+    """Proxy della connessione condivisa dalla richiesta: close() non la
+    restituisce al pool (lo fa richiesta_finisci). Se una query è fallita, la
+    transazione viene annullata, così le funzioni successive partono pulite;
+    commit() e rollback() funzionano come sempre."""
+
+    def __init__(self, conn):
+        super().__init__(conn, None)
+
+    def close(self):
+        if self._conn.closed:
+            return
+        if self._conn.get_transaction_status() == psycopg2.extensions.TRANSACTION_STATUS_INERROR:
+            self._conn.rollback()
+
+
+def _get_pg_connection():
+    if not getattr(_richiesta, "attiva", False):
+        return _ConnessioneDalPool(_preleva_dal_pool(), _pg_pool)
+    conn = _richiesta.conn
+    if conn is not None and conn.closed:
+        _scarta_connessione(conn)
+        conn = _richiesta.conn = None
+    if conn is None:
+        conn = _richiesta.conn = _preleva_dal_pool()
+    elif conn.get_transaction_status() == psycopg2.extensions.TRANSACTION_STATUS_INERROR:
+        conn.rollback()
+    return _ConnessioneDellaRichiesta(conn)
 
 
 def get_connection():
     """Ritorna una connessione Postgres (dal pool) o SQLite a seconda della configurazione."""
     if not is_sqlite():
+        if TIMING_ATTIVO:
+            t0 = time.perf_counter()
+            try:
+                return _get_pg_connection()
+            finally:
+                _timing.pool_s = getattr(_timing, "pool_s", 0.0) + (time.perf_counter() - t0)
         return _get_pg_connection()
     else:
-        db_path = os.path.join(os.path.dirname(__file__), "campagna.db")
-        conn = sqlite3.connect(db_path, factory=_ConnessioneSQLite,
+        conn = sqlite3.connect(percorso_sqlite(), factory=_ConnessioneSQLite,
                                detect_types=sqlite3.PARSE_DECLTYPES)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
@@ -294,6 +463,15 @@ def init_db():
     print(f"Database inizializzato ({'SQLite' if is_sqlite() else 'Postgres'}).")
 
 
+def assicura_database_locale():
+    """Per gli script da terminale: in locale crea o aggiorna il database
+    SQLite prima dell'uso, come fa app.py all'avvio. Senza, uno script lanciato
+    su una cartella appena clonata falliva con "no such table". Con Postgres
+    non fa nulla (lo schema lì si applica a mano)."""
+    if is_sqlite():
+        init_db()
+
+
 def _allinea_colonne_sqlite(conn, schema):
     """Aggiunge a un database SQLite esistente le colonne che schema.sql prevede
     ma il file non ha: CREATE TABLE IF NOT EXISTS non tocca le tabelle già create.
@@ -469,7 +647,11 @@ def ricerca_globale(testo, solo_visibili=False):
         condizioni = " OR ".join(f"{campo} ILIKE %s" for campo in campi)
         query = f"SELECT * FROM {tabella} WHERE ({condizioni})"
         if solo_visibili and colonna_visibilita:
-            query += f" AND {colonna_visibilita} = TRUE"
+            # Su Postgres la colonna è BOOLEAN per le indagini e INTEGER per
+            # le altre tabelle: il confronto sbagliato è un errore, che qui
+            # sotto azzerava in silenzio i risultati della giocatrice.
+            vero = "TRUE" if tabella == "indagini" else "1"
+            query += f" AND {colonna_visibilita} = {vero}"
         try:
             cur.execute(query, [like] * len(campi))
             righe = _dictify(cur.fetchall())
@@ -636,6 +818,22 @@ def get_locations_per_quest(quest_id):
     conn.close()
     return rows
 
+def get_legami_quest():
+    """Tutti i legami incarico-luogo e incarico-personaggio in due query, per
+    la mappa relazioni (prima erano due query per ogni incarico).
+    Ritorna (luoghi, personaggi): liste di dict con quest_id e l'id collegato."""
+    assicura_quest_locations()
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cur.execute("SELECT quest_id, location_id FROM quest_locations")
+    luoghi = _dictify(cur.fetchall())
+    cur.execute("SELECT quest_id, npc_id, ruolo_nella_quest FROM quest_npc")
+    personaggi = _dictify(cur.fetchall())
+    cur.close()
+    conn.close()
+    return luoghi, personaggi
+
+
 def get_quest_attive(location_id=None):
     """Quest attive, opzionalmente filtrate per location."""
     assicura_quest_locations()
@@ -792,6 +990,42 @@ def get_all_tracce_audio(tag=None):
         elif isinstance(r['tags'], str):
             r['tags'] = sorted(r['tags'].split(chr(31)))
     return result
+
+
+def _regex_ilike(pattern):
+    """Regex Python equivalente a `ILIKE pattern` di Postgres: % qualsiasi
+    sequenza, _ un carattere, \\ protegge il carattere dopo; senza maiuscole."""
+    parti, i = [], 0
+    while i < len(pattern):
+        c = pattern[i]
+        if c == "\\" and i + 1 < len(pattern):
+            parti.append(re.escape(pattern[i + 1]))
+            i += 2
+            continue
+        parti.append(".*" if c == "%" else "." if c == "_" else re.escape(c))
+        i += 1
+    return re.compile("".join(parti), re.IGNORECASE | re.DOTALL)
+
+
+def get_tracce_audio_by_nomi(nomi):
+    """{nome: traccia o None} per più nomi in una sola query, con la stessa
+    ricerca di get_traccia_audio_by_nome (ILIKE, prima traccia trovata)."""
+    nomi = list(dict.fromkeys(nomi))
+    if not nomi:
+        return {}
+    if is_sqlite():
+        return {n: get_traccia_audio_by_nome(n) for n in nomi}
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cur.execute("SELECT * FROM tracce_audio WHERE nome ILIKE ANY(%s) ORDER BY id", (nomi,))
+    righe = _dictify(cur.fetchall())
+    cur.close()
+    conn.close()
+    out = {}
+    for nome in nomi:
+        rx = _regex_ilike(nome)
+        out[nome] = next((r for r in righe if rx.fullmatch(r["nome"] or "")), None)
+    return out
 
 
 def get_traccia_audio_by_nome(nome):
@@ -988,7 +1222,124 @@ def update_traccia_audio(traccia_id, **campi):
 def delete_traccia_audio(traccia_id):
     conn = get_connection()
     cur = conn.cursor()
+    assicura_audio_caricati()
+    # Esplicito anche se c'è ON DELETE CASCADE: sui DB SQLite creati prima
+    # della tabella le FK potrebbero non valere.
+    cur.execute("DELETE FROM audio_caricati WHERE traccia_id = %s", (traccia_id,))
     cur.execute("DELETE FROM tracce_audio WHERE id = %s", (traccia_id,))
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
+# --- FILE AUDIO CARICATI E MARCATORI ---
+
+def assicura_audio_caricati(force=False):
+    """Crea tabella e colonna dei brani caricati sui Postgres creati prima della
+    funzione (sono anche in schema_postgres.sql; SQLite li prende da schema.sql
+    all'avvio). Cacheato per processo."""
+    global _audio_caricati_assicurato
+    if (_audio_caricati_assicurato and not force) or is_sqlite():
+        return
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute("ALTER TABLE tracce_audio ADD COLUMN IF NOT EXISTS marcatori TEXT")
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS audio_caricati (
+               traccia_id INTEGER PRIMARY KEY REFERENCES tracce_audio(id) ON DELETE CASCADE,
+               data       BYTEA NOT NULL,
+               mime       TEXT NOT NULL,
+               dimensione INTEGER NOT NULL,
+               caricato_il TIMESTAMP DEFAULT NOW()
+           )"""
+    )
+    cur.execute("ALTER TABLE audio_caricati ENABLE ROW LEVEL SECURITY")
+    cur.execute("REVOKE ALL ON audio_caricati FROM anon, authenticated")
+    conn.commit()
+    cur.close()
+    conn.close()
+    _audio_caricati_assicurato = True
+
+
+def salva_audio_caricato(traccia_id, data, mime):
+    """Salva (o sostituisce) i byte del file audio caricato per una traccia."""
+    assicura_audio_caricati()
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute(
+        """INSERT INTO audio_caricati (traccia_id, data, mime, dimensione, caricato_il)
+           VALUES (%s, %s, %s, %s, NOW())
+           ON CONFLICT (traccia_id) DO UPDATE SET
+               data = EXCLUDED.data,
+               mime = EXCLUDED.mime,
+               dimensione = EXCLUDED.dimensione,
+               caricato_il = EXCLUDED.caricato_il""",
+        (traccia_id, _binario(data), mime, len(data)),
+    )
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
+def elimina_audio_caricato(traccia_id):
+    """Rimuove il file caricato di una traccia (se c'è)."""
+    assicura_audio_caricati()
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute("DELETE FROM audio_caricati WHERE traccia_id = %s", (traccia_id,))
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
+def get_audio_caricato(traccia_id, con_dati=True):
+    """File caricato di una traccia: dict con mime, dimensione, versione (epoch del
+    caricamento, per cache-buster ed ETag) e, se con_dati, i byte. None se assente."""
+    colonne = "data, " if con_dati else ""
+    assicura_audio_caricati()
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cur.execute(
+        f"""SELECT {colonne}mime, dimensione, {_sql_epoch('caricato_il')} AS versione
+            FROM audio_caricati WHERE traccia_id = %s""",
+        (traccia_id,),
+    )
+    row = cur.fetchone()
+    cur.close()
+    conn.close()
+    return dict(row) if row else None
+
+
+def get_versioni_audio_caricati():
+    """{traccia_id: versione} di tutte le tracce con un file caricato (senza i byte)."""
+    assicura_audio_caricati()
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute(f"SELECT traccia_id, {_sql_epoch('caricato_il')} FROM audio_caricati")
+    rows = cur.fetchall()
+    cur.close()
+    conn.close()
+    return {r[0]: r[1] for r in rows}
+
+
+def get_marcatori(traccia):
+    """Lista dei marcatori di una traccia (dict già letto dal DB), ordinata per tempo."""
+    try:
+        marcatori = json.loads(traccia.get("marcatori") or "[]")
+    except (TypeError, ValueError):
+        return []
+    return sorted((m for m in marcatori if isinstance(m, dict)), key=lambda m: m.get("tempo", 0))
+
+
+def set_marcatori(traccia_id, marcatori):
+    """Sostituisce i marcatori di una traccia (lista già validata dal chiamante)."""
+    assicura_audio_caricati()
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute(
+        "UPDATE tracce_audio SET marcatori = %s WHERE id = %s",
+        (json.dumps(marcatori, ensure_ascii=False) if marcatori else None, traccia_id),
+    )
     conn.commit()
     cur.close()
     conn.close()
@@ -1003,7 +1354,8 @@ def get_all_npc_full():
     conn = get_connection()
     cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
     cur.execute(
-        """SELECT npc.*, fazioni.nome as fazione_nome, locations.nome as location_nome
+        """SELECT npc.*, fazioni.nome as fazione_nome, locations.nome as location_nome,
+                  locations.visibile_giocatrice as location_visibile
            FROM npc
                     LEFT JOIN fazioni ON npc.fazione_id = fazioni.id
                     LEFT JOIN locations ON npc.location_attuale_id = locations.id
@@ -1019,7 +1371,8 @@ def get_npc_full(npc_id):
     conn = get_connection()
     cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
     cur.execute(
-        """SELECT npc.*, fazioni.nome as fazione_nome, locations.nome as location_nome
+        """SELECT npc.*, fazioni.nome as fazione_nome, locations.nome as location_nome,
+                  locations.visibile_giocatrice as location_visibile
            FROM npc
                     LEFT JOIN fazioni ON npc.fazione_id = fazioni.id
                     LEFT JOIN locations ON npc.location_attuale_id = locations.id
@@ -1033,7 +1386,8 @@ def get_npc_full(npc_id):
         return None
     npc = dict(row)
     cur.execute(
-        """SELECT quest.id, quest.nome, quest.stato, quest_npc.ruolo_nella_quest
+        """SELECT quest.id, quest.nome, quest.stato, quest.visibile_giocatrice,
+                  quest_npc.ruolo_nella_quest
            FROM quest_npc JOIN quest ON quest_npc.quest_id = quest.id
            WHERE quest_npc.npc_id = %s""",
         (npc_id,)
@@ -1064,19 +1418,22 @@ def get_fazione_full(fazione_id):
         conn.close()
         return None
     fazione = dict(row)
-    cur.execute("SELECT id, nome, stato FROM npc WHERE fazione_id = %s", (fazione_id,))
+    cur.execute("SELECT id, nome, stato, visibile_giocatrice FROM npc WHERE fazione_id = %s ORDER BY nome", (fazione_id,))
     fazione["membri"] = _dictify(cur.fetchall())
-    cur.execute("SELECT id, nome FROM locations WHERE fazione_controllante_id = %s", (fazione_id,))
+    cur.execute("SELECT id, nome, visibile_giocatrice FROM locations WHERE fazione_controllante_id = %s ORDER BY nome", (fazione_id,))
     fazione["territori"] = _dictify(cur.fetchall())
     cur.close()
     conn.close()
     return fazione
 
 
-def get_all_quest_full():
+def get_all_quest_full(solo_luoghi_visibili=False):
+    """Con solo_luoghi_visibili=True (vista giocatrice) i nomi dei luoghi
+    ancora nascosti non compaiono tra quelli dell'incarico."""
     assicura_quest_locations()
     conn = get_connection()
     cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    filtro_luoghi = " AND locations.visibile_giocatrice = 1" if solo_luoghi_visibili else ""
     aggregazione_luoghi = "GROUP_CONCAT(locations.nome, ', ')" if is_sqlite() else "STRING_AGG(locations.nome, ', ' ORDER BY locations.nome)"
     cur.execute(
         f"""SELECT quest.*,
@@ -1084,7 +1441,7 @@ def get_all_quest_full():
                    {aggregazione_luoghi} as location_nomi
             FROM quest
             LEFT JOIN quest_locations ON quest_locations.quest_id = quest.id
-            LEFT JOIN locations ON quest_locations.location_id = locations.id
+            LEFT JOIN locations ON quest_locations.location_id = locations.id{filtro_luoghi}
             GROUP BY quest.id
             ORDER BY
                 CASE quest.stato WHEN 'attiva' THEN 0 ELSE 1 END,
@@ -1125,7 +1482,8 @@ def get_quest_full(quest_id):
     quest["location_ids"] = [l["id"] for l in quest["locations_collegate"]]
     quest["location_nomi"] = ", ".join(l["nome"] for l in quest["locations_collegate"])
     cur.execute(
-        """SELECT npc.id, npc.nome, npc.stato, quest_npc.ruolo_nella_quest
+        """SELECT npc.id, npc.nome, npc.stato, npc.visibile_giocatrice,
+                  quest_npc.ruolo_nella_quest
            FROM quest_npc JOIN npc ON quest_npc.npc_id = npc.id
            WHERE quest_npc.quest_id = %s""",
         (quest_id,)
@@ -1166,10 +1524,10 @@ def get_location_full(location_id):
         conn.close()
         return None
     location = dict(row)
-    cur.execute("SELECT id, nome, stato FROM npc WHERE location_attuale_id = %s", (location_id,))
+    cur.execute("SELECT id, nome, stato, visibile_giocatrice FROM npc WHERE location_attuale_id = %s ORDER BY nome", (location_id,))
     location["npc_presenti"] = _dictify(cur.fetchall())
     cur.execute(
-        """SELECT DISTINCT quest.id, quest.nome, quest.stato
+        """SELECT DISTINCT quest.id, quest.nome, quest.stato, quest.visibile_giocatrice
            FROM quest
            LEFT JOIN quest_locations ON quest_locations.quest_id = quest.id
            WHERE quest.location_id = %s OR quest_locations.location_id = %s
@@ -1305,24 +1663,33 @@ def get_home_dashboard_data(solo_visibili=False):
     filtro_npc_join = " AND npc.visibile_giocatrice = 1" if solo_visibili else ""
     filtro_quest_join = " AND quest.visibile_giocatrice = 1" if solo_visibili else ""
 
-    def valore(query):
-        cur.execute(query)
-        row = cur.fetchone()
-        return list(row.values())[0] if isinstance(row, dict) else row[0]
-
-    stats = {
-        "npc_totali": valore(f"SELECT COUNT(*) AS valore FROM npc WHERE 1=1{filtro_npc}"),
-        "npc_vivi": valore(f"SELECT COUNT(*) AS valore FROM npc WHERE stato = 'vivo'{filtro_npc}"),
-        "quest_attive": valore(f"SELECT COUNT(*) AS valore FROM quest WHERE stato = 'attiva'{filtro_quest}"),
-        "quest_completate": valore(f"SELECT COUNT(*) AS valore FROM quest WHERE stato = 'completata'{filtro_quest}"),
-        "fazioni_totali": valore("SELECT COUNT(*) AS valore FROM fazioni WHERE attiva = 1"),
-        "locations_totali": valore(f"SELECT COUNT(*) AS valore FROM locations{filtro_locations}"),
-        "sessioni_giocate": valore("SELECT COALESCE(MAX(sessione), 0) AS valore FROM eventi"),
+    # Tutti i conteggi in un'unica query: ogni query è un viaggio di rete
+    # verso il database, e qui erano dieci.
+    conteggi = {
+        "npc_totali": f"SELECT COUNT(*) FROM npc WHERE 1=1{filtro_npc}",
+        "npc_vivi": f"SELECT COUNT(*) FROM npc WHERE stato = 'vivo'{filtro_npc}",
+        "quest_attive": f"SELECT COUNT(*) FROM quest WHERE stato = 'attiva'{filtro_quest}",
+        "quest_completate": f"SELECT COUNT(*) FROM quest WHERE stato = 'completata'{filtro_quest}",
+        "fazioni_totali": "SELECT COUNT(*) FROM fazioni WHERE attiva = 1",
+        "locations_totali": f"SELECT COUNT(*) FROM locations{filtro_locations}",
+        "sessioni_giocate": "SELECT COALESCE(MAX(sessione), 0) FROM eventi",
+        "indagini_aperte_totale": f"SELECT COUNT(*) FROM indagini WHERE attiva = TRUE{filtro_indagini}",
+        "npc_critici_totale": f"""SELECT COUNT(*) FROM npc
+                                  WHERE stato = 'vivo'
+                                    AND COALESCE(livello_contaminazione, 0) > 0{filtro_npc}""",
     }
+    cur.execute("SELECT " + ", ".join(f"({query}) AS {nome}" for nome, query in conteggi.items()))
+    stats = dict(cur.fetchone())
+    indagini_aperte_totale = stats.pop("indagini_aperte_totale")
+    npc_critici_totale = stats.pop("npc_critici_totale")
+    quest_attive_totale = stats["quest_attive"]
 
     cur.execute("SELECT * FROM eventi ORDER BY sessione DESC, id DESC LIMIT 6")
     eventi_recenti = _dictify(cur.fetchall())
 
+    # In vista giocatrice i luoghi ancora nascosti non si nominano nemmeno
+    # accanto a incarichi e personaggi visibili.
+    filtro_luoghi = " AND locations.visibile_giocatrice = 1" if solo_visibili else ""
     aggregazione_luoghi = "GROUP_CONCAT(locations.nome, ', ')" if is_sqlite() else "STRING_AGG(locations.nome, ', ' ORDER BY locations.nome)"
     cur.execute(
         f"""SELECT quest.*,
@@ -1330,15 +1697,13 @@ def get_home_dashboard_data(solo_visibili=False):
                    {aggregazione_luoghi} AS location_nomi
             FROM quest
             LEFT JOIN quest_locations ON quest_locations.quest_id = quest.id
-            LEFT JOIN locations ON quest_locations.location_id = locations.id
+            LEFT JOIN locations ON quest_locations.location_id = locations.id{filtro_luoghi}
             WHERE quest.stato = 'attiva'{filtro_quest_join}
             GROUP BY quest.id
             ORDER BY CASE quest.tipo WHEN 'main' THEN 0 ELSE 1 END, quest.nome
             LIMIT 4"""
     )
     quest_attive = _dictify(cur.fetchall())
-    cur.execute(f"SELECT COUNT(*) AS valore FROM quest WHERE stato = 'attiva'{filtro_quest}")
-    quest_attive_totale = cur.fetchone()["valore"]
 
     cur.execute(
         f"""SELECT * FROM indagini
@@ -1347,25 +1712,17 @@ def get_home_dashboard_data(solo_visibili=False):
             LIMIT 4"""
     )
     indagini_aperte = _dictify(cur.fetchall())
-    cur.execute(f"SELECT COUNT(*) AS valore FROM indagini WHERE attiva = TRUE{filtro_indagini}")
-    indagini_aperte_totale = cur.fetchone()["valore"]
 
     cur.execute(
         f"""SELECT npc.*, locations.nome AS location_nome
             FROM npc
-            LEFT JOIN locations ON npc.location_attuale_id = locations.id
+            LEFT JOIN locations ON npc.location_attuale_id = locations.id{filtro_luoghi}
             WHERE npc.stato = 'vivo'
               AND COALESCE(npc.livello_contaminazione, 0) > 0{filtro_npc_join}
             ORDER BY COALESCE(npc.livello_contaminazione, 0) DESC, COALESCE(npc.ultima_apparizione_sessione, 0) DESC
             LIMIT 4"""
     )
     npc_critici = _dictify(cur.fetchall())
-    cur.execute(
-        f"""SELECT COUNT(*) AS valore FROM npc
-            WHERE stato = 'vivo'
-              AND COALESCE(livello_contaminazione, 0) > 0{filtro_npc}"""
-    )
-    npc_critici_totale = cur.fetchone()["valore"]
 
     cur.close()
     conn.close()
@@ -1454,20 +1811,68 @@ def upsert_npc(nome, **kwargs):
     return npc_id
 
 
-def update_quest(quest_id, nome, **kwargs):
+class NomeDuplicato(Exception):
+    """Il nome scelto appartiene già a un'altra voce della stessa tabella."""
+
+
+_TABELLE_CON_NOME = {"npc", "fazioni", "locations", "quest"}
+
+
+def _aggiorna_per_id(tabella, record_id, nome, kwargs):
+    """Aggiorna una voce individuandola per id, nome compreso.
+
+    Le upsert_* cercano per nome: usate per modificare una scheda, un cambio di
+    nome creava un doppione (o sovrascriveva la voce omonima) lasciando intatta
+    la scheda che si stava modificando. Solleva NomeDuplicato se il nuovo nome
+    è già di un'altra voce."""
+    if tabella not in _TABELLE_CON_NOME:
+        raise ValueError(f"Tabella non consentita: {tabella}")
     _valida_nomi_colonna(kwargs)
     _normalizza_valori(kwargs)
     conn = get_connection()
     cur = conn.cursor()
-    if kwargs:
-        set_clause = ", ".join(f"{k} = %s" for k in kwargs)
-        cur.execute(f"UPDATE quest SET nome = %s, {set_clause} WHERE id = %s", (nome, *kwargs.values(), quest_id))
-    else:
-        cur.execute("UPDATE quest SET nome = %s WHERE id = %s", (nome, quest_id))
-    conn.commit()
+    try:
+        cur.execute(f"SELECT id FROM {tabella} WHERE nome = %s AND id <> %s", (nome, record_id))
+        if cur.fetchone():
+            raise NomeDuplicato(nome)
+        set_clause = ", ".join(["nome = %s"] + [f"{k} = %s" for k in kwargs])
+        cur.execute(f"UPDATE {tabella} SET {set_clause} WHERE id = %s",
+                    (nome, *kwargs.values(), record_id))
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+    return record_id
+
+
+def update_npc(npc_id, nome, **kwargs):
+    return _aggiorna_per_id("npc", npc_id, nome, kwargs)
+
+
+def update_fazione(fazione_id, nome, **kwargs):
+    return _aggiorna_per_id("fazioni", fazione_id, nome, kwargs)
+
+
+def update_location(location_id, nome, **kwargs):
+    return _aggiorna_per_id("locations", location_id, nome, kwargs)
+
+
+def update_quest(quest_id, nome, **kwargs):
+    return _aggiorna_per_id("quest", quest_id, nome, kwargs)
+
+
+def esiste_nome(tabella, nome):
+    """True se in tabella c'è già una voce con questo nome."""
+    if tabella not in _TABELLE_CON_NOME:
+        raise ValueError(f"Tabella non consentita: {tabella}")
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute(f"SELECT 1 FROM {tabella} WHERE nome = %s", (nome,))
+    trovato = cur.fetchone() is not None
     cur.close()
     conn.close()
-    return quest_id
+    return trovato
+
 
 def upsert_quest(nome, **kwargs):
     _valida_nomi_colonna(kwargs)
@@ -1660,6 +2065,18 @@ def set_sessione_completata(numero_sessione, completata):
     conn.commit()
     cur.close()
     conn.close()
+
+
+def get_sessioni_testi_db():
+    """{numero_sessione: testo_md} di tutte le sessioni salvate nel DB, in una
+    sola query (prima: una per l'elenco più una per ogni sessione)."""
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute("SELECT numero_sessione, testo_md FROM sessioni_copioni WHERE testo_md IS NOT NULL")
+    rows = cur.fetchall()
+    cur.close()
+    conn.close()
+    return {r[0]: r[1] for r in rows}
 
 
 def get_sessione_testo(numero_sessione):
@@ -1968,21 +2385,47 @@ def ricalcola_livello_sfx_singolo(nodo_id):
     conn.close()
 
 
+def _aggiungi_colonne_mancanti(colonne):
+    """Aggiunge le colonne [(tabella, colonna, definizione)] che mancano.
+
+    ALTER TABLE ... ADD COLUMN IF NOT EXISTS prende un lock esclusivo sulla
+    tabella anche quando la colonna c'è già: dentro una richiesta, che tiene
+    i lock di lettura fino alla fine, due processi che lo fanno insieme vanno
+    in deadlock. Quindi prima si guarda information_schema (nessun lock sulle
+    tabelle) e si altera solo ciò che manca davvero. In quel caso la
+    transazione di lettura in corso viene chiusa e ogni ALTER va in una
+    transazione sua: chi aspetta un solo lock non può chiudere un ciclo."""
+    conn = get_connection()
+    cur = conn.cursor()
+    tabelle = sorted({t for t, _, _ in colonne})
+    cur.execute(
+        """SELECT table_name, column_name FROM information_schema.columns
+           WHERE table_schema = current_schema() AND table_name = ANY(%s)""",
+        (tabelle,),
+    )
+    presenti = {(r[0], r[1]) for r in cur.fetchall()}
+    mancanti = [(t, c, d) for t, c, d in colonne if (t, c) not in presenti]
+    if mancanti:
+        conn.commit()
+        for tabella, colonna, definizione in mancanti:
+            cur.execute(f"ALTER TABLE {tabella} ADD COLUMN IF NOT EXISTS {colonna} {definizione}")
+            conn.commit()
+    cur.close()
+    conn.close()
+
+
 def assicura_colonne_punti_interesse(force=False):
     """Aggiunge le colonne della lista "Da esaminare" sui database creati prima
     della funzione (sono anche in schema_postgres.sql). Cacheato per processo."""
     global _punto_interesse_assicurato
     if (_punto_interesse_assicurato and not force) or is_sqlite():
         return
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute("ALTER TABLE nodi_indagine ADD COLUMN IF NOT EXISTS punto_interesse TEXT")
-    cur.execute("ALTER TABLE scene_indagine ADD COLUMN IF NOT EXISTS punti_extra TEXT")
-    cur.execute("ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS punti_extra_esaminati TEXT")
-    cur.execute("ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS liste_mostrate TEXT")
-    conn.commit()
-    cur.close()
-    conn.close()
+    _aggiungi_colonne_mancanti([
+        ("nodi_indagine", "punto_interesse", "TEXT"),
+        ("scene_indagine", "punti_extra", "TEXT"),
+        ("cronologie_indagine", "punti_extra_esaminati", "TEXT"),
+        ("cronologie_indagine", "liste_mostrate", "TEXT"),
+    ])
     _punto_interesse_assicurato = True
 
 
@@ -1992,17 +2435,14 @@ def assicura_colonne_lavagna(force=False):
     global _lavagna_assicurata
     if (_lavagna_assicurata and not force) or is_sqlite():
         return
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute("ALTER TABLE scene_indagine ADD COLUMN IF NOT EXISTS lavagna BOOLEAN NOT NULL DEFAULT FALSE")
-    cur.execute("ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS lavagna TEXT")
-    cur.execute("ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS lavagna_versione INTEGER NOT NULL DEFAULT 0")
-    cur.execute("ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS lavagna_aperta BOOLEAN NOT NULL DEFAULT FALSE")
-    # Scena "solo GIF": stessa famiglia di segni di scena della lavagna.
-    cur.execute("ALTER TABLE scene_indagine ADD COLUMN IF NOT EXISTS solo_gif BOOLEAN NOT NULL DEFAULT FALSE")
-    conn.commit()
-    cur.close()
-    conn.close()
+    _aggiungi_colonne_mancanti([
+        ("scene_indagine", "lavagna", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ("cronologie_indagine", "lavagna", "TEXT"),
+        ("cronologie_indagine", "lavagna_versione", "INTEGER NOT NULL DEFAULT 0"),
+        ("cronologie_indagine", "lavagna_aperta", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        # Scena "solo GIF": stessa famiglia di segni di scena della lavagna.
+        ("scene_indagine", "solo_gif", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ])
     _lavagna_assicurata = True
 
 
@@ -2138,6 +2578,36 @@ def get_cronologia_attiva(indagine_id):
     return dict(row) if row else None
 
 
+def get_nodi_con_stato(indagine_id, cronologia_id):
+    """(nodi, stati) in una sola query: nodi come get_nodi_indagine, stati
+    come get_stato_nodi_cronologia (solo per i nodi dell'indagine)."""
+    if cronologia_id is None:
+        return get_nodi_indagine(indagine_id), {}
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cur.execute(
+        """SELECT n.*, s.nodo_id AS stato__nodo_id, s.scoperto AS stato__scoperto,
+                  s.sbloccato_manualmente AS stato__sbloccato_manualmente
+           FROM nodi_indagine n
+           LEFT JOIN stato_nodi_cronologia s ON s.nodo_id = n.id AND s.cronologia_id = %s
+           WHERE n.indagine_id = %s
+           ORDER BY n.numero_nodo""",
+        (cronologia_id, indagine_id),
+    )
+    rows = cur.fetchall()
+    cur.close()
+    conn.close()
+    nodi, stati = [], {}
+    for row in _dictify(rows):
+        nodo_stato = row.pop("stato__nodo_id")
+        scoperto = row.pop("stato__scoperto")
+        manuale = row.pop("stato__sbloccato_manualmente")
+        if nodo_stato is not None:
+            stati[nodo_stato] = {"scoperto": scoperto, "sbloccato_manualmente": manuale}
+        nodi.append(row)
+    return nodi, stati
+
+
 def get_stato_nodi_cronologia(cronologia_id):
     """Ritorna {nodo_id: {scoperto, sbloccato_manualmente}} per la cronologia."""
     conn = get_connection()
@@ -2269,16 +2739,17 @@ def get_scene_gifs(indagine_id):
     rows = cur.fetchall()
     cur.close()
     conn.close()
+    return {row["numero_scena"]: _info_gif_scena(row) for row in rows}
+
+
+def _info_gif_scena(row):
     return {
-        row["numero_scena"]: {
-            "gif_url": row["gif_url"],
-            "location_id": row["location_id"],
-            "lavagna": bool(row["lavagna"]),
-            "solo_gif": bool(row["solo_gif"]),
-            "has_file": row["has_file"],
-            "versione": row["versione"],
-        }
-        for row in rows
+        "gif_url": row["gif_url"],
+        "location_id": row["location_id"],
+        "lavagna": bool(row["lavagna"]),
+        "solo_gif": bool(row["solo_gif"]),
+        "has_file": row["has_file"],
+        "versione": row["versione"],
     }
 
 
@@ -2351,10 +2822,14 @@ def get_punti_extra(indagine_id):
     conn.close()
     out = {}
     for row in rows:
-        voci = [r.strip() for r in row["punti_extra"].splitlines() if r.strip()]
+        voci = _voci_punti_extra(row["punti_extra"])
         if voci:
             out[row["numero_scena"]] = voci
     return out
+
+
+def _voci_punti_extra(testo):
+    return [r.strip() for r in (testo or "").splitlines() if r.strip()]
 
 
 def set_punti_extra_scena(indagine_id, numero_scena, testo):
@@ -2510,16 +2985,47 @@ def assicura_colonne_orologio(force=False):
     global _orologio_assicurato
     if (_orologio_assicurato and not force) or is_sqlite():
         return
+    _aggiungi_colonne_mancanti([
+        ("scene_indagine", "orologio", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ("scene_indagine", "orologio_soglia", "INTEGER"),
+        ("scene_indagine", "orologio_sirena", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ("scene_indagine", "orologio_manuale", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ("cronologie_indagine", "orologio_offset", "TEXT"),
+        ("scene_indagine", "alba_inizio", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ("scene_indagine", "alba_soglia", "INTEGER"),
+        ("scene_indagine", "alba_sirena", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ("cronologie_indagine", "alba_attiva", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ("cronologie_indagine", "alba_tacche", "INTEGER NOT NULL DEFAULT 0"),
+    ])
+    _migra_orologi_manuali()
+    _orologio_assicurato = True
+
+
+def _migra_orologi_manuali():
+    """Le scene configurate con il vecchio "orologio manuale" (un orologio per
+    scena con la luce al posto del taschino) diventano la scena dove parte
+    l'alba, che ora è per cronologia: stessa soglia e stessa sirena, e il
+    taschino della scena si spegne. Dopo la prima volta non tocca più nulla."""
     conn = get_connection()
     cur = conn.cursor()
-    cur.execute("ALTER TABLE scene_indagine ADD COLUMN IF NOT EXISTS orologio BOOLEAN NOT NULL DEFAULT FALSE")
-    cur.execute("ALTER TABLE scene_indagine ADD COLUMN IF NOT EXISTS orologio_soglia INTEGER")
-    cur.execute("ALTER TABLE scene_indagine ADD COLUMN IF NOT EXISTS orologio_sirena BOOLEAN NOT NULL DEFAULT FALSE")
-    cur.execute("ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS orologio_offset TEXT")
+    cur.execute(
+        """UPDATE scene_indagine
+           SET alba_inizio = TRUE, alba_soglia = orologio_soglia, alba_sirena = orologio_sirena,
+               orologio = FALSE, orologio_manuale = FALSE
+           WHERE orologio_manuale = TRUE"""
+    )
     conn.commit()
     cur.close()
     conn.close()
-    _orologio_assicurato = True
+
+
+def assicura_schema_indagini():
+    """Controlli di schema delle indagini, da fare all'avvio del processo
+    (fuori dalle richieste): così il primo polling non li paga e non possono
+    incrociarsi con le transazioni delle richieste."""
+    assicura_colonne_punti_interesse()
+    assicura_colonne_lavagna()
+    assicura_colonne_orologio()
 
 
 def get_orologio_scena(indagine_id, numero_scena):
@@ -2537,7 +3043,11 @@ def get_orologio_scena(indagine_id, numero_scena):
     conn.close()
     if not row:
         return False, None, False
-    return bool(row[0]), row[1], bool(row[2])
+    return _info_orologio(row[0], row[1], row[2])
+
+
+def _info_orologio(abilitato, soglia, sirena):
+    return bool(abilitato), soglia, bool(sirena)
 
 
 def get_orologi_scene(indagine_id):
@@ -2571,6 +3081,72 @@ def set_scena_orologio(indagine_id, numero_scena, abilitato, soglia, sirena):
     conn.commit()
     cur.close()
     conn.close()
+
+
+def get_scene_alba(indagine_id):
+    """{numero_scena: {"soglia", "sirena"}} delle scene dove parte l'alba, per l'editor."""
+    assicura_colonne_orologio()
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute(
+        """SELECT numero_scena, alba_soglia, alba_sirena FROM scene_indagine
+           WHERE indagine_id = %s AND alba_inizio = TRUE""",
+        (indagine_id,),
+    )
+    rows = cur.fetchall()
+    cur.close()
+    conn.close()
+    return {r[0]: {"soglia": r[1], "sirena": bool(r[2])} for r in rows}
+
+
+def get_alba_config(indagine_id):
+    """(soglia, sirena) dell'alba dell'indagine, dalla prima scena dove parte;
+    None se nessuna scena la prevede."""
+    scene = get_scene_alba(indagine_id)
+    if not scene:
+        return None
+    prima = scene[min(scene)]
+    return prima["soglia"], prima["sirena"]
+
+
+def set_scena_alba(indagine_id, numero_scena, inizio, soglia, sirena):
+    assicura_colonne_orologio()
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute(
+        """INSERT INTO scene_indagine (indagine_id, numero_scena, alba_inizio, alba_soglia, alba_sirena)
+           VALUES (%s, %s, %s, %s, %s)
+           ON CONFLICT (indagine_id, numero_scena)
+           DO UPDATE SET alba_inizio = EXCLUDED.alba_inizio, alba_soglia = EXCLUDED.alba_soglia,
+                         alba_sirena = EXCLUDED.alba_sirena""",
+        (indagine_id, numero_scena, bool(inizio), soglia, bool(sirena)),
+    )
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
+def modifica_alba(cronologia_id, applica):
+    """Applica `applica(attiva, tacche) -> (attiva, tacche)` all'alba della
+    cronologia, con la riga bloccata. Ritorna il nuovo (attiva, tacche)."""
+    assicura_colonne_orologio()
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT alba_attiva, alba_tacche FROM cronologie_indagine WHERE id = %s FOR UPDATE",
+        (cronologia_id,),
+    )
+    row = cur.fetchone()
+    attiva, tacche = applica(bool(row[0]) if row else False, int(row[1] or 0) if row else 0)
+    tacche = max(0, int(tacche))
+    cur.execute(
+        "UPDATE cronologie_indagine SET alba_attiva = %s, alba_tacche = %s WHERE id = %s",
+        (bool(attiva), tacche, cronologia_id),
+    )
+    conn.commit()
+    cur.close()
+    conn.close()
+    return bool(attiva), tacche
 
 
 def get_orologio_offset(cronologia, numero_scena):
@@ -2645,15 +3221,11 @@ def modifica_lavagna(cronologia_id, applica):
     return versione, nuovo
 
 
-def get_sfondi_ereditati(indagine_id):
-    """Per ogni scena collegata a un luogo, lo sfondo del luogo più vicino
-    risalendo location_padre_id. {numero_scena: {location_id, location_nome,
-    url, has_file, versione}}. Non considera l'immagine propria della scena:
-    la precedenza la decide il chiamante."""
-    conn = get_connection()
-    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-    cur.execute(
-        f"""WITH RECURSIVE catena AS (
+def _sql_cte_sfondi_ereditati():
+    """CTE (catena, candidati) dello sfondo ereditato dal luogo di ogni scena:
+    candidati con rn = 1 è il luogo più vicino, risalendo location_padre_id,
+    che ha uno sfondo. Usa un parametro: l'id dell'indagine."""
+    return f"""WITH RECURSIVE catena AS (
                SELECT s.numero_scena, l.id AS loc_id, l.location_padre_id, 0 AS prof
                FROM scene_indagine s JOIN locations l ON l.id = s.location_id
                WHERE s.indagine_id = %s
@@ -2671,7 +3243,18 @@ def get_sfondi_ereditati(indagine_id):
                JOIN sfondi_location sl ON sl.location_id = c.loc_id
                JOIN locations l ON l.id = c.loc_id
                WHERE sl.data IS NOT NULL OR sl.url IS NOT NULL
-           )
+           )"""
+
+
+def get_sfondi_ereditati(indagine_id):
+    """Per ogni scena collegata a un luogo, lo sfondo del luogo più vicino
+    risalendo location_padre_id. {numero_scena: {location_id, location_nome,
+    url, has_file, versione}}. Non considera l'immagine propria della scena:
+    la precedenza la decide il chiamante."""
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cur.execute(
+        _sql_cte_sfondi_ereditati() + """
            SELECT numero_scena, location_id, location_nome, url, has_file, versione
            FROM candidati WHERE rn = 1 ORDER BY numero_scena""",
         (indagine_id,),
@@ -2681,6 +3264,61 @@ def get_sfondi_ereditati(indagine_id):
     conn.close()
     return {row["numero_scena"]: dict(row) for row in rows}
 
+
+def get_scene_info(indagine_id, con_sfondi=False):
+    """Tutto ciò che serve ai polling sulle scene di un'indagine, in una sola
+    query invece di quattro. Ritorna un dict con le stesse forme delle funzioni
+    singole: "scene_gifs" (get_scene_gifs), "punti_extra" (get_punti_extra),
+    "orologi" ({numero_scena: get_orologio_scena}), "alba" ((soglia, sirena,
+    scena) della prima scena dove parte, o None) e, con con_sfondi,
+    "sfondi_ereditati" (get_sfondi_ereditati)."""
+    assicura_colonne_lavagna()
+    assicura_colonne_punti_interesse()
+    assicura_colonne_orologio()
+    colonne = f"""s.numero_scena, s.gif_url, s.location_id, s.lavagna, s.solo_gif,
+                  (s.gif_data IS NOT NULL) AS has_file,
+                  {_sql_epoch("s.gif_data_aggiornata")} AS versione,
+                  s.punti_extra, s.orologio, s.orologio_soglia, s.orologio_sirena,
+                  s.alba_inizio, s.alba_soglia, s.alba_sirena"""
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    if con_sfondi:
+        cur.execute(
+            _sql_cte_sfondi_ereditati() + f"""
+               SELECT {colonne},
+                      c.location_id AS er_location_id, c.location_nome AS er_location_nome,
+                      c.url AS er_url, c.has_file AS er_has_file, c.versione AS er_versione
+               FROM scene_indagine s
+               LEFT JOIN candidati c ON c.numero_scena = s.numero_scena AND c.rn = 1
+               WHERE s.indagine_id = %s""",
+            (indagine_id, indagine_id),
+        )
+    else:
+        cur.execute(f"SELECT {colonne} FROM scene_indagine s WHERE s.indagine_id = %s", (indagine_id,))
+    rows = cur.fetchall()
+    cur.close()
+    conn.close()
+    out = {"scene_gifs": {}, "punti_extra": {}, "orologi": {}, "sfondi_ereditati": {}, "alba": None}
+    for row in rows:
+        numero = row["numero_scena"]
+        out["scene_gifs"][numero] = _info_gif_scena(row)
+        voci = _voci_punti_extra(row["punti_extra"])
+        if voci:
+            out["punti_extra"][numero] = voci
+        out["orologi"][numero] = _info_orologio(row["orologio"], row["orologio_soglia"], row["orologio_sirena"])
+        if row["alba_inizio"] and (out["alba"] is None or numero < out["alba"][2]):
+            out["alba"] = (row["alba_soglia"], bool(row["alba_sirena"]), numero)
+        if con_sfondi and row["er_location_id"] is not None:
+            out["sfondi_ereditati"][numero] = {
+                "numero_scena": numero,
+                "location_id": row["er_location_id"],
+                "location_nome": row["er_location_nome"],
+                "url": row["er_url"],
+                "has_file": row["er_has_file"],
+                "versione": row["er_versione"],
+            }
+    out["sfondi_ereditati"] = dict(sorted(out["sfondi_ereditati"].items()))
+    return out
 
 def save_sfondo_location(location_id, url=None, data=None, mime=None):
     """Salva lo sfondo di un luogo: URL esterno oppure byte nel DB, alternativi."""

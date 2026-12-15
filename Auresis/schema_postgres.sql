@@ -164,6 +164,19 @@ ALTER TABLE quest ADD COLUMN IF NOT EXISTS visibile_giocatrice INTEGER DEFAULT 0
 ALTER TABLE tracce_audio ALTER COLUMN youtube_id DROP NOT NULL;
 ALTER TABLE tracce_audio ADD COLUMN IF NOT EXISTS tipo_sorgente TEXT NOT NULL DEFAULT 'youtube' CHECK (tipo_sorgente IN ('youtube', 'file'));
 ALTER TABLE tracce_audio ADD COLUMN IF NOT EXISTS file_path TEXT;
+ALTER TABLE tracce_audio ADD COLUMN IF NOT EXISTS marcatori TEXT; -- JSON: [{"nome", "tempo", "loop_da"}]
+
+-- FILE AUDIO CARICATI DALL'APP (byte separati da tracce_audio: le liste non li leggono)
+CREATE TABLE IF NOT EXISTS audio_caricati (
+    traccia_id INTEGER PRIMARY KEY REFERENCES tracce_audio(id) ON DELETE CASCADE,
+    data       BYTEA NOT NULL,
+    mime       TEXT NOT NULL,
+    dimensione INTEGER NOT NULL,
+    caricato_il TIMESTAMP DEFAULT NOW()
+);
+-- Solo il server (ruolo proprietario) li legge: niente accesso dalla REST API di Supabase.
+ALTER TABLE audio_caricati ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON audio_caricati FROM anon, authenticated;
 
 -- TAG AUDIO (sistema many-to-many)
 -- NOTA: tracce_audio.categoria è mantenuta ma non più scritta da nuovo codice.
@@ -328,6 +341,20 @@ ALTER TABLE scene_indagine ADD COLUMN IF NOT EXISTS orologio BOOLEAN NOT NULL DE
 ALTER TABLE scene_indagine ADD COLUMN IF NOT EXISTS orologio_soglia INTEGER;
 -- La sirena suona da sola quando l'orologio passa la soglia (player e vista live)
 ALTER TABLE scene_indagine ADD COLUMN IF NOT EXISTS orologio_sirena BOOLEAN NOT NULL DEFAULT FALSE;
+-- Vecchio "orologio manuale" di scena: sostituito dall'alba qui sotto (le
+-- scene che lo avevano sono migrate da db._migra_orologi_manuali).
+ALTER TABLE scene_indagine ADD COLUMN IF NOT EXISTS orologio_manuale BOOLEAN NOT NULL DEFAULT FALSE;
+-- Alba: il tempo della partita, non di una scena. Parte entrando nella scena
+-- marcata alba_inizio (che ne tiene soglia e sirena), avanza solo a mano
+-- (bottone @tempo del copione, +1/−1 della vista live) e si spegne con
+-- @tempo-reset. Vive nella cronologia e può coesistere con l'orologio di
+-- scena. In player view è la luce dello sfondo, dall'alba fredda al sole alto.
+-- In ritardo da soglia tacche in su. Aggiunte anche da db.assicura_colonne_orologio.
+ALTER TABLE scene_indagine ADD COLUMN IF NOT EXISTS alba_inizio BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE scene_indagine ADD COLUMN IF NOT EXISTS alba_soglia INTEGER;
+ALTER TABLE scene_indagine ADD COLUMN IF NOT EXISTS alba_sirena BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS alba_attiva BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS alba_tacche INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS orologio_offset TEXT;
 ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS lavagna_versione INTEGER NOT NULL DEFAULT 0;
 -- Cosa mostra la player view: la lavagna o gli indizi classici. Si accende da

@@ -630,8 +630,8 @@
 
 <script defer src="{{ url_for('static', filename='site-motion-loader.js') }}"></script>
 
-<!-- heartbeat: keeps Render free-tier instance warm while the tab is visible -->
-<script defer src="{{ url_for('static', filename='heartbeat.js') }}"></script>
+{# heartbeat (keep-alive Render): solo le pagine che lo richiedono, via block heartbeat #}
+{% block heartbeat %}{% endblock %}
 <script defer src="{{ url_for('static', filename='textarea-resize.js') }}"></script>
 <script>
     (function () {
@@ -647,6 +647,12 @@
         }
         if (document.querySelector('[data-list]')) {
             loadStaticScript('list-drawer.js');
+        }
+        if (document.querySelector('form.form-grid')) {
+            loadStaticScript('form-guard.js');
+        }
+        if (document.querySelector('[data-visibility-toggle]')) {
+            loadStaticScript('visibility-toggle.js');
         }
         if (document.querySelector('[data-relation-map]')) {
             loadStaticScript('relation-map.js');

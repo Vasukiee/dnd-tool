@@ -1,8 +1,10 @@
+import json
 import os
 import re
 
 import markdown as md_lib
 from markupsafe import escape
+from urllib.parse import quote
 
 import db
 
@@ -48,9 +50,7 @@ def elenca_sessioni():
 
     # 1. Carica le sessioni dal database (se in modalità db)
     if db.get_storage_mode() == "db":
-        sessioni_db = db.get_all_sessioni_db()
-        for numero in sessioni_db:
-            testo_db = db.get_sessione_testo(numero)
+        for numero, testo_db in db.get_sessioni_testi_db().items():
             titolo_db = _estrai_titolo(testo_db) if testo_db else None
             sessioni[numero] = {"titolo": titolo_db, "files": [], "in_db": True}
 
@@ -152,18 +152,32 @@ def _processa_audio_tags(testo_md):
     """Cerca tag testuali tipo @audio: Nome Traccia e li sostituisce
     con pulsanti interattivi. Pesca i dati interrogando il db audio."""
     pattern = re.compile(r"@audio:\s*([^\n]+)")
-    
+    # Tutte le tracce del copione con una sola query, non una per tag
+    tracce = db.get_tracce_audio_by_nomi([m.group(1).strip() for m in pattern.finditer(testo_md)])
+    # Versioni dei brani caricati (una query, solo se il copione ha tracce file)
+    versioni = (db.get_versioni_audio_caricati()
+                if any(t and t.get('tipo_sorgente') == 'file' for t in tracce.values()) else {})
+
     def sostituisci(m):
         # escaping come in _processa_immagini: nome e campi della traccia
         # finiscono dentro attributi/testo HTML e non devono poterli rompere
         nome_traccia = escape(m.group(1).strip())
-        traccia = db.get_traccia_audio_by_nome(m.group(1).strip())
+        traccia = tracce.get(m.group(1).strip())
         if traccia:
             traccia_id = traccia['id']
             tipo = escape(traccia['tipo_sorgente'])
             path = escape(traccia.get('file_path', '') or '')
             yt_id = escape(traccia.get('youtube_id', '') or '')
             start_time = traccia.get('timestamp_inizio', 0) or 0
+            extra = ''
+            if traccia['tipo_sorgente'] == 'file':
+                # Player della colonna sonora: il file arriva da /audio/<id>/file
+                # (con ?v= per la cache) e porta con sé i marcatori per @cue e timer.
+                versione = versioni.get(traccia_id) or traccia.get('file_path') or ''
+                src = f"/audio/{traccia_id}/file?v={quote(str(versione))}"
+                marcatori = json.dumps(db.get_marcatori(traccia), ensure_ascii=False)
+                extra = (f'data-audio-src="{escape(src)}" '
+                         f'data-audio-marcatori="{escape(marcatori)}" ')
 
             return (f'<span class="audio-recommendation-wrapper">'
                     f'<span class="audio-recommendation-label">Musica consigliata:</span> '
@@ -174,6 +188,7 @@ def _processa_audio_tags(testo_md):
                     f'data-audio-yt="{yt_id}" '
                     f'data-audio-start="{start_time}" '
                     f'data-audio-nome="{nome_traccia}" '
+                    f'{extra}'
                     f'title="Riproduci {nome_traccia}">{nome_traccia}</button>'
                     f'</span>')
         else:
@@ -183,6 +198,23 @@ def _processa_audio_tags(testo_md):
                     f'title="Traccia \'{nome_traccia}\' non trovata nel database" disabled>'
                     f'{nome_traccia}</button>'
                     f'</span>')
+    return pattern.sub(sostituisci, testo_md)
+
+
+def _processa_cue_tags(testo_md):
+    """@cue: nome → pulsante che rilascia il marcatore 'nome' del brano in
+    riproduzione: se il brano è nel loop d'attesa riparte verso quel punto,
+    se non ci è ancora arrivato non si fermerà ad aspettare."""
+    pattern = re.compile(r"@cue:\s*([^\n]+)")
+
+    def sostituisci(m):
+        nome = escape(m.group(1).strip())
+        return (f'<span class="audio-recommendation-wrapper">'
+                f'<span class="audio-recommendation-label" style="color:var(--gold);">Musica:</span> '
+                f'<button class="btn-inline-cue btn-audio-large" data-cue="{nome}" '
+                f'title="Fai proseguire la musica verso il marcatore «{nome}»">{nome}</button>'
+                f'</span>')
+
     return pattern.sub(sostituisci, testo_md)
 
 
@@ -243,6 +275,37 @@ def _processa_esamina_tags(testo_md):
                 f'</span>')
 
     return pattern.sub(sostituisci, testo_md)
+
+
+_RE_TEMPO = re.compile(r"^[ \t]*@tempo(-reset)?:\s*(\d+)(?:-(\d+))?\s*\|\s*([^\n]+?)[ \t]*$", re.MULTILINE)
+
+
+def _processa_tempo_tags(testo_md, per_master=True):
+    """@tempo: indagine-scena | etichetta → bottone del master che fa passare
+    una tacca dell'alba dell'indagine (e la accende, se è spenta).
+    @tempo-reset: con la stessa forma la azzera e la spegne. L'alba è della
+    partita, non di una scena: il numero di scena è facoltativo e ignorato.
+    Mai nel copione pubblico: fuori dalla vista master la riga sparisce."""
+    def sostituisci(m):
+        if not per_master:
+            return ""
+        reset = bool(m.group(1))
+        indagine_id = escape(m.group(2))
+        nome = escape(m.group(4).strip())
+        classe = "btn-inline-tempo btn-inline-tempo--reset" if reset else "btn-inline-tempo"
+        azione = "reset" if reset else "piu"
+        titolo = "Azzera e spegne l'alba" if reset else "Una tacca in più sull'alba"
+
+        return (f'<span class="audio-recommendation-wrapper copione-tempo">'
+                f'<span class="audio-recommendation-label" style="color:var(--gold);">Alba:</span> '
+                f'<button class="{classe} btn-audio-large" '
+                f'data-indagine-id="{indagine_id}" '
+                f'data-azione="{azione}" '
+                f'title="{titolo}">{nome}</button>'
+                f'<span class="copione-tempo__stato" data-tempo-stato="{indagine_id}"></span>'
+                f'</span>')
+
+    return _RE_TEMPO.sub(sostituisci, testo_md)
 
 
 def _processa_sipario_tags(testo_md):
@@ -315,7 +378,109 @@ def _proteggi_blocchi_master_e_personaggi(testo_md):
     return pattern.sub(sostituisci, testo_md)
 
 
-def renderizza_sessione(numero_sessione):
+_RE_VARIANTI_INIZIO = re.compile(r"^\s*@varianti\s*(?::\s*(.*))?$", re.IGNORECASE)
+_RE_VERSIONE = re.compile(r"^\s*@versione\s*:\s*(.*)$", re.IGNORECASE)
+_RE_VARIANTI_FINE = re.compile(r"^\s*@fine-varianti\s*$", re.IGNORECASE)
+_RE_SEGUE_TEMPO = re.compile(r"^\s*@segue-tempo\s*:\s*(\d+)(?:-\d+)?\s*$", re.IGNORECASE)
+
+
+def _estrai_varianti(testo_md):
+    """Toglie dal testo i blocchi di versioni alternative di una scena:
+
+        @varianti: Ha preso la chiave?        (titolo facoltativo)
+        @versione: Sì, l'ha presa
+        ...testo di questa versione...
+        @versione: No
+        ...testo dell'altra versione...
+        @fine-varianti
+
+    Tra @varianti e la prima @versione può stare `@segue-tempo: 4-11` (o
+    solo `4`): nella vista master la scheda suggerita dall'alba
+    dell'indagine si evidenzia (la prima se in tempo, la seconda se in
+    ritardo), senza selezionarla.
+
+    Ogni blocco è sostituito da un segnaposto su una riga a sé.
+    Ritorna (testo_con_segnaposto, blocchi) dove blocchi è una lista di
+    {"titolo": str, "versioni": [(etichetta, testo_md), ...], "tempo": indagine | None}.
+    Un blocco senza @fine-varianti si chiude a fine testo; il testo tra
+    @varianti e la prima @versione è ignorato.
+    """
+    righe_out = []
+    blocchi = []
+    blocco = None
+    for riga in testo_md.split("\n"):
+        if blocco is None:
+            m = _RE_VARIANTI_INIZIO.match(riga)
+            if m:
+                blocco = {"titolo": (m.group(1) or "").strip(), "versioni": [], "tempo": None}
+                continue
+            righe_out.append(riga)
+            continue
+        m = _RE_VERSIONE.match(riga)
+        mt = _RE_SEGUE_TEMPO.match(riga) if not blocco["versioni"] else None
+        if mt:
+            blocco["tempo"] = int(mt.group(1))
+        elif m:
+            blocco["versioni"].append([m.group(1).strip(), []])
+        elif _RE_VARIANTI_FINE.match(riga):
+            righe_out += ["", _segnaposto_varianti(len(blocchi)), ""]
+            blocchi.append(blocco)
+            blocco = None
+        elif blocco["versioni"]:
+            blocco["versioni"][-1][1].append(riga)
+    if blocco is not None:
+        righe_out += ["", _segnaposto_varianti(len(blocchi)), ""]
+        blocchi.append(blocco)
+
+    for b in blocchi:
+        b["versioni"] = [(etichetta or f"Versione {i + 1}", "\n".join(righe))
+                         for i, (etichetta, righe) in enumerate(b["versioni"])]
+    return "\n".join(righe_out), blocchi
+
+
+def _segnaposto_varianti(indice):
+    return f"@@varianti-{indice}@@"
+
+
+def _html_varianti(blocco, indice, renderizza, per_master=True):
+    """HTML a schede di un blocco di varianti. `renderizza` converte il
+    markdown di una versione in HTML. Lo scambio di scheda è gestito via JS
+    (delegato su document, vedi copioni_dettaglio.html)."""
+    tempo = ""
+    if per_master and blocco.get("tempo"):
+        tempo = f' data-segue-tempo="{blocco["tempo"]}"'
+    parti = [f'<div class="copione-varianti" data-varianti="{indice}"{tempo}>']
+    if blocco["titolo"]:
+        parti.append(f'<div class="copione-varianti__titolo">{escape(blocco["titolo"])}</div>')
+    parti.append('<div class="copione-varianti__schede" role="tablist">')
+    for i, (etichetta, _) in enumerate(blocco["versioni"]):
+        attiva = "true" if i == 0 else "false"
+        parti.append(f'<button type="button" class="copione-varianti__scheda" role="tab" '
+                     f'aria-selected="{attiva}" data-versione="{i}">{escape(etichetta)}</button>')
+    parti.append('</div>')
+    for i, (_, testo) in enumerate(blocco["versioni"]):
+        nascosto = "" if i == 0 else " hidden"
+        parti.append(f'<div class="copione-varianti__pannello" role="tabpanel" '
+                     f'data-versione="{i}"{nascosto}>{renderizza(testo)}</div>')
+    parti.append('</div>')
+    return "".join(parti)
+
+
+def _preprocessa(testo_md, per_master=True):
+    """Immagini, Master/personaggi e tag @ prima della conversione markdown."""
+    testo = _processa_tempo_tags(testo_md, per_master)
+    testo = _processa_immagini(testo)
+    testo = _proteggi_blocchi_master_e_personaggi(testo)
+    testo = _processa_audio_tags(testo)
+    testo = _processa_cue_tags(testo)
+    testo = _processa_indizi_tags(testo)
+    testo = _processa_scene_tags(testo)
+    testo = _processa_esamina_tags(testo)
+    testo = _processa_sipario_tags(testo)
+    return testo
+
+
+def renderizza_sessione(numero_sessione, sessioni=None, per_master=True):
     """Legge e concatena tutti i file di una sessione, applica il
     riconoscimento Master/personaggio, converte in HTML, ed estrae la
     lista degli heading H2 (per l'indice di navigazione laterale).
@@ -331,8 +496,13 @@ def renderizza_sessione(numero_sessione):
     quando mescola HTML raw con il parsing dei titoli. Per questo motivo
     estraiamo gli heading H2 parsando direttamente l'HTML già generato con
     BeautifulSoup, invece di fidarci di toc_tokens.
+
+    `sessioni` (facoltativo) è elenca_sessioni() già calcolato dal chiamante.
+    Con per_master=False (copione pubblico) spariscono i comandi riservati
+    al master, come i bottoni @tempo.
     """
-    sessioni = elenca_sessioni()
+    if sessioni is None:
+        sessioni = elenca_sessioni()
     info = next((s for s in sessioni if s["numero"] == numero_sessione), None)
     if info is None:
         return None, None, None
@@ -341,18 +511,22 @@ def renderizza_sessione(numero_sessione):
     if not testo_unito.strip():
         return None, None, None
 
-    testo_protetto = _processa_immagini(testo_unito)
-    testo_protetto = _proteggi_blocchi_master_e_personaggi(testo_protetto)
-    testo_protetto = _processa_audio_tags(testo_protetto)
-    testo_protetto = _processa_indizi_tags(testo_protetto)
-    testo_protetto = _processa_scene_tags(testo_protetto)
-    testo_protetto = _processa_esamina_tags(testo_protetto)
-    testo_protetto = _processa_sipario_tags(testo_protetto)
+    testo_unito, blocchi_varianti = _estrai_varianti(testo_unito)
+    testo_protetto = _preprocessa(testo_unito, per_master)
 
     # toc ci serve solo per assegnare id univoci agli heading (gestisce da
     # sola le collisioni, es. titoli duplicati -> id_1, id_2...), anche se
     # non possiamo fidarci della sua lista toc_tokens per il motivo sopra.
     html = md_lib.markdown(testo_protetto, extensions=["nl2br", "toc"])
+
+    # Le versioni alternative si renderizzano a parte e prendono il posto
+    # del loro segnaposto (che markdown ha chiuso in un <p>)
+    def renderizza_versione(testo):
+        return md_lib.markdown(_preprocessa(testo, per_master), extensions=["nl2br"])
+
+    for i, blocco in enumerate(blocchi_varianti):
+        html = html.replace(f"<p>{_segnaposto_varianti(i)}</p>",
+                            _html_varianti(blocco, i, renderizza_versione, per_master), 1)
 
     heading_list = _estrai_h2_da_html(html)
 
@@ -369,6 +543,9 @@ def _estrai_h2_da_html(html):
     for h2 in soup.find_all("h2"):
         # Se contiene tag di formattazione, lo ignoriamo
         if h2.find(['strong', 'em', 'span']):
+            continue
+        # Gli H2 dentro una versione alternativa non sono scene
+        if h2.find_parent(class_="copione-varianti"):
             continue
         risultato.append({
             "id": h2.get("id", ""),

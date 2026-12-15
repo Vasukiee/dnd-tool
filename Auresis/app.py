@@ -9,7 +9,8 @@ import time
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from flask import Flask, render_template, request, redirect, url_for, flash, session, jsonify, make_response, abort
+from flask import Flask, render_template, request, redirect, url_for, flash, session, jsonify, make_response, abort, send_from_directory
+from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash
 from werkzeug.utils import secure_filename
 
@@ -25,6 +26,27 @@ app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 31536000
 # {{ valore }} con valore None stamperebbe "None": nei form diventerebbe il
 # testo del campo e, al salvataggio, la stringa 'None' nel DB.
 app.jinja_env.finalize = lambda valore: "" if valore is None else valore
+
+
+# Una sola connessione al database per richiesta (vedi db.richiesta_inizia):
+# registrato per primo, così vale anche per gli altri hook.
+@app.before_request
+def _db_inizio_richiesta():
+    db.richiesta_inizia()
+
+
+@app.teardown_request
+def _db_fine_richiesta(_errore):
+    db.richiesta_finisci()
+
+
+# Controlli di schema delle indagini una volta all'avvio di ogni worker, fuori
+# dalle richieste (vedi db.assicura_schema_indagini). Se il database non
+# risponde ora, si rifaranno al primo uso.
+try:
+    db.assicura_schema_indagini()
+except Exception as e:  # noqa: BLE001
+    print(f"ATTENZIONE: controllo schema indagini rimandato ({e})")
 
 # Ottimizza e minimizza automaticamente i file statici all'avvio
 ottimizza_e_minimizza_assets(app)
@@ -66,6 +88,20 @@ _MIME_PER_EXT_IMMAGINE = {
 _MIME_IMMAGINE_CONSENTITI = set(_MIME_PER_EXT_IMMAGINE.values())
 _MAX_SFONDO_BYTES = 8 * 1024 * 1024
 
+# Brani caricati per la colonna sonora: stessa regola delle immagini, il MIME
+# servito deriva dall'estensione in whitelist, mai dal client.
+_MIME_PER_EXT_AUDIO = {
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".wav": "audio/wav",
+    ".flac": "audio/flac",
+    ".webm": "audio/webm",
+}
+_MIME_AUDIO_CONSENTITI = set(_MIME_PER_EXT_AUDIO.values())
+
 # In locale (SQLite, senza DATABASE_URL) il database si crea e si aggiorna da
 # solo all'avvio: tabelle e colonne mancanti vengono aggiunte da schema.sql.
 if db.is_sqlite():
@@ -104,6 +140,26 @@ def _csrf_protezione():
             abort(400, description="Token CSRF mancante o non valido.")
 
 
+if db.TIMING_ATTIVO:
+    @app.before_request
+    def _timing_inizio():
+        request._t0 = time.perf_counter()
+        request._cpu0 = time.thread_time()
+        db.timing_inizia()
+
+    @app.after_request
+    def _timing_fine(response):
+        if request.endpoint in ("static", None) or request.path == "/ping" or not hasattr(request, "_t0"):
+            return response
+        query, db_s, pool_s = db.timing_totali()
+        totale = time.perf_counter() - request._t0
+        cpu = time.thread_time() - request._cpu0
+        print(f"TIMING {request.method} {request.path} {response.status_code} "
+              f"totale={totale * 1000:.0f}ms cpu={cpu * 1000:.0f}ms "
+              f"query={db_s * 1000:.0f}ms/{query} pool={pool_s * 1000:.0f}ms", flush=True)
+        return response
+
+
 @app.context_processor
 def _inietta_csrf_token():
     return {"csrf_token": session.get("_csrf_token", "")}
@@ -116,6 +172,71 @@ def _cache_statici(response):
         response.headers.pop("Set-Cookie", None)
         response.headers.pop("Vary", None)
     return response
+
+
+@app.after_request
+def _header_di_sicurezza(response):
+    """Header difensivi su ogni risposta: niente MIME sniffing, niente pagina
+    incorniciata da altri siti (clickjacking), referrer ridotto verso l'esterno
+    (gli URL del Registro non finiscono nei log di YouTube o dei font)."""
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
+
+
+_TITOLI_ERRORE = {
+    400: "Richiesta non valida",
+    403: "Accesso negato",
+    404: "Pagina non trovata",
+    405: "Azione non consentita",
+    413: "File troppo grande",
+    429: "Troppi tentativi",
+    500: "Qualcosa si è rotto",
+}
+_SPIEGAZIONI_ERRORE = {
+    400: "La richiesta non è arrivata integra. Se avevi la pagina aperta da molto, ricaricala e riprova.",
+    403: "Questa azione è riservata al master.",
+    404: "Nel Registro non c'è nulla a questo indirizzo.",
+    405: "Questa pagina non accetta l'azione richiesta.",
+    413: "Il file supera il limite di 16 MB.",
+    429: "Aspetta qualche minuto prima di riprovare.",
+    500: "L'errore è stato annotato nel log del server. I dati già salvati non sono stati toccati.",
+}
+
+
+def _vuole_json():
+    return request.is_json or request.accept_mimetypes.best == "application/json"
+
+
+@app.errorhandler(HTTPException)
+def _pagina_errore_http(errore):
+    codice = errore.code or 500
+    if _vuole_json():
+        return jsonify({"ok": False, "errore": errore.description or errore.name}), codice
+    try:
+        return render_template(
+            "errore.html", active=None, codice=codice,
+            titolo=_TITOLI_ERRORE.get(codice, errore.name),
+            spiegazione=_SPIEGAZIONI_ERRORE.get(codice, errore.description),
+        ), codice
+    except Exception:  # noqa: BLE001 - la pagina d'errore non deve mai fallire a sua volta
+        return errore.get_response()
+
+
+@app.errorhandler(Exception)
+def _pagina_errore_interno(errore):
+    if app.debug:
+        raise errore  # in debug resta il traceback interattivo di Werkzeug
+    app.logger.exception("Errore non gestito su %s %s", request.method, request.path)
+    if _vuole_json():
+        return jsonify({"ok": False, "errore": "Errore interno"}), 500
+    try:
+        return render_template("errore.html", active=None, codice=500,
+                               titolo=_TITOLI_ERRORE[500],
+                               spiegazione=_SPIEGAZIONI_ERRORE[500]), 500
+    except Exception:  # noqa: BLE001
+        return "Errore interno", 500
 
 
 _versioni_statici = {}
@@ -155,7 +276,38 @@ solo_master = richiedi_master
 
 
 def _int_or_none(value):
-    return int(value) if value else None
+    """Intero da un campo di form; vuoto o non numerico diventa None (un
+    valore scritto male non deve far cadere la pagina con un errore 500)."""
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _int_o(value, default=0):
+    numero = _int_or_none(value)
+    return default if numero is None else numero
+
+
+def _url_interno(url):
+    """Destinazione di un redirect presa dalla richiesta: solo percorsi di
+    questo sito. "//altro.sito" e "/\\altro.sito" iniziano con "/" ma il
+    browser li legge come un altro host (open redirect)."""
+    if not url or not url.startswith("/") or url.startswith("//") or "\\" in url:
+        return "/"
+    return url
+
+
+def _solo_visibili(voci):
+    return [v for v in voci or [] if v.get("visibile_giocatrice")]
+
+
+def _risposta_toggle_visibile(visibile, lista):
+    """Dopo un cambio di visibilità: JSON se la richiesta arriva da script
+    (la scheda si aggiorna sul posto), altrimenti si torna alla lista."""
+    if _vuole_json():
+        return jsonify({"ok": True, "visibile": bool(visibile)})
+    return redirect(url_for(lista))
 
 
 def _kwargs_da_form(form, campi, svuota=False):
@@ -206,10 +358,12 @@ def mappa_relazioni_json():
     locations = db.get_all_locations_full()
     fazioni = db.get_all_fazioni_full()
 
+    legami_luoghi, legami_npc = db.get_legami_quest()
+
     if solo_visibili:
-        npc_list = [n for n in npc_list if n.get("visibile_giocatrice")]
-        quest_list = [q for q in quest_list if q.get("visibile_giocatrice")]
-        locations = [l for l in locations if l.get("visibile_giocatrice")]
+        npc_list = _solo_visibili(npc_list)
+        quest_list = _solo_visibili(quest_list)
+        locations = _solo_visibili(locations)
 
     npc_ids = {n["id"] for n in npc_list}
     quest_ids = {q["id"] for q in quest_list}
@@ -255,12 +409,14 @@ def mappa_relazioni_json():
     for q in quest_list:
         add_node("quest", q["id"], q.get("nome"), url_for("dettaglio_quest", quest_id=q["id"]),
                  q.get("stato") or q.get("tipo") or "")
-        for l in db.get_locations_per_quest(q["id"]):
-            if l.get("id") in location_ids:
-                add_link(f"quest:{q['id']}", f"luogo:{l['id']}", "scenario", "luogo")
-        for n in db.get_npc_per_quest(q["id"]):
-            if n.get("id") in npc_ids:
-                add_link(f"quest:{q['id']}", f"npc:{n['id']}", "coinvolge", n.get("ruolo_nella_quest") or "coinvolge")
+
+    for legame in legami_luoghi:
+        if legame["quest_id"] in quest_ids and legame["location_id"] in location_ids:
+            add_link(f"quest:{legame['quest_id']}", f"luogo:{legame['location_id']}", "scenario", "luogo")
+    for legame in legami_npc:
+        if legame["quest_id"] in quest_ids and legame["npc_id"] in npc_ids:
+            add_link(f"quest:{legame['quest_id']}", f"npc:{legame['npc_id']}", "coinvolge",
+                     legame.get("ruolo_nella_quest") or "coinvolge")
 
     return jsonify({"nodes": nodes, "links": links})
 
@@ -282,7 +438,10 @@ def copioni_indice():
         s["completata"] = completate_map.get(s["numero"], False)
         s["is_template"] = (s["numero"] == SESSIONE_TEMPLATE_NUMERO)
 
-    return render_template("copioni_indice.html", active="copioni", sessioni=sessioni)
+    # Numero proposto per il prossimo copione: quello dopo l'ultimo esistente.
+    prossima_sessione = max([s["numero"] for s in sessioni], default=0) + 1
+    return render_template("copioni_indice.html", active="copioni", sessioni=sessioni,
+                           prossima_sessione=prossima_sessione)
 
 
 @app.route("/copioni/<int:numero_sessione>")
@@ -294,12 +453,13 @@ def copioni_dettaglio(numero_sessione):
         flash("Questa sessione non è ancora disponibile.")
         return redirect(url_for("copioni_indice"))
 
-    titolo, html, heading_list = copioni.renderizza_sessione(numero_sessione)
+    sessioni = copioni.elenca_sessioni()
+    titolo, html, heading_list = copioni.renderizza_sessione(numero_sessione, sessioni,
+                                                             per_master=not vista_ristretta())
     if html is None:
         flash(f"Nessun copione trovato per la sessione {numero_sessione}.")
         return redirect(url_for("copioni_indice"))
 
-    sessioni = copioni.elenca_sessioni()
     return render_template(
         "copioni_dettaglio.html",
         active="copioni",
@@ -316,7 +476,10 @@ def copioni_dettaglio(numero_sessione):
 @app.route("/copioni/nuovo", methods=["POST"])
 @solo_master
 def nuovo_copione():
-    numero_sessione = int(request.form.get("numero_sessione", 0))
+    numero_sessione = _int_or_none(request.form.get("numero_sessione"))
+    if numero_sessione is None or numero_sessione < 0:
+        flash("Indica il numero della sessione.")
+        return redirect(url_for("copioni_indice"))
     esistente = copioni.get_testo_sessione(numero_sessione)
     if not esistente:
         titolo = f"Sessione {numero_sessione}: Nuovo Capitolo"
@@ -384,11 +547,34 @@ def copioni_toggle_completata(numero_sessione):
 
 # --- NPC ---
 
+def _nome_da_form():
+    """Nome della scheda, senza spazi ai bordi; se manca, 400 invece di un 500."""
+    nome = (request.form.get("nome") or "").strip()
+    if not nome:
+        abort(400, description="Il nome è obbligatorio.")
+    return nome
+
+
+def _contaminazione(valore):
+    """Livello di Auris Cancer, sempre dentro la scala 0-5."""
+    return max(0, min(5, _int_o(valore, 0)))
+
+
+def _messaggio_salvataggio(tipo, nome, esisteva, salvato="salvato"):
+    if esisteva:
+        return (f"{tipo} '{nome}' esisteva già: la scheda è stata aggiornata "
+                f"con i dati inseriti, senza creare un doppione.")
+    return f"{tipo} '{nome}' {salvato}."
+
+
 @app.route("/npc")
 def lista_npc():
     npc_list = db.get_all_npc_full()
     if vista_ristretta():
-        npc_list = [n for n in npc_list if n.get("visibile_giocatrice")]
+        npc_list = _solo_visibili(npc_list)
+        for n in npc_list:
+            if not n.get("location_visibile"):
+                n["location_nome"] = None
     return render_template("npc_lista.html", active="npc", npc_list=npc_list)
 
 
@@ -401,6 +587,11 @@ def dettaglio_npc(npc_id):
     if vista_ristretta() and not npc.get("visibile_giocatrice"):
         flash("Questo personaggio non è ancora disponibile.")
         return redirect(url_for("lista_npc"))
+    if vista_ristretta():
+        # Niente nomi di incarichi o luoghi che la giocatrice non conosce ancora.
+        npc["quest_collegate"] = _solo_visibili(npc["quest_collegate"])
+        if not npc.get("location_visibile"):
+            npc["location_nome"] = None
     return render_template("npc_dettaglio.html", active="npc", npc=npc)
 
 
@@ -412,15 +603,17 @@ def nuovo_npc():
             "ruolo", "stato", "relazione_pg", "descrizione_breve", "note_caratteriali", "note"
         ])
         if request.form.get("fazione_id"):
-            kwargs["fazione_id"] = int(request.form["fazione_id"])
+            kwargs["fazione_id"] = _int_or_none(request.form["fazione_id"])
         if request.form.get("location_attuale_id"):
-            kwargs["location_attuale_id"] = int(request.form["location_attuale_id"])
+            kwargs["location_attuale_id"] = _int_or_none(request.form["location_attuale_id"])
         if request.form.get("livello_contaminazione"):
-            kwargs["livello_contaminazione"] = int(request.form["livello_contaminazione"])
+            kwargs["livello_contaminazione"] = _contaminazione(request.form["livello_contaminazione"])
         if request.form.get("ultima_apparizione_sessione"):
-            kwargs["ultima_apparizione_sessione"] = int(request.form["ultima_apparizione_sessione"])
-        npc_id = db.upsert_npc(request.form["nome"], **kwargs)
-        flash(f"Personaggio '{request.form['nome']}' salvato.")
+            kwargs["ultima_apparizione_sessione"] = _int_or_none(request.form["ultima_apparizione_sessione"])
+        nome = _nome_da_form()
+        esisteva = db.esiste_nome("npc", nome)
+        npc_id = db.upsert_npc(nome, **kwargs)
+        flash(_messaggio_salvataggio("Personaggio", nome, esisteva))
         return redirect(url_for("dettaglio_npc", npc_id=npc_id))
 
     fazioni = db.get_all_fazioni_full()
@@ -442,10 +635,15 @@ def edita_npc(npc_id):
         ], svuota=True)
         kwargs["fazione_id"] = _int_or_none(request.form.get("fazione_id"))
         kwargs["location_attuale_id"] = _int_or_none(request.form.get("location_attuale_id"))
-        kwargs["livello_contaminazione"] = int(request.form.get("livello_contaminazione") or 0)
+        kwargs["livello_contaminazione"] = _contaminazione(request.form.get("livello_contaminazione"))
         kwargs["ultima_apparizione_sessione"] = _int_or_none(request.form.get("ultima_apparizione_sessione"))
-        db.upsert_npc(request.form["nome"], **kwargs)
-        flash(f"Personaggio '{request.form['nome']}' aggiornato.")
+        nome = _nome_da_form()
+        try:
+            db.update_npc(npc_id, nome, **kwargs)
+        except db.NomeDuplicato:
+            flash(f"Esiste già un altro personaggio di nome '{nome}': scegli un nome diverso.")
+            return redirect(url_for("edita_npc", npc_id=npc_id))
+        flash(f"Personaggio '{nome}' aggiornato.")
         return redirect(url_for("dettaglio_npc", npc_id=npc_id))
 
     fazioni = db.get_all_fazioni_full()
@@ -464,8 +662,9 @@ def elimina_npc(npc_id):
 @app.route("/npc/<int:npc_id>/toggle-visibile", methods=["POST"])
 @solo_master
 def npc_toggle_visibile(npc_id):
-    db.set_npc_visibile(npc_id, not db.get_npc_visibile(npc_id))
-    return redirect(url_for("lista_npc"))
+    visibile = not db.get_npc_visibile(npc_id)
+    db.set_npc_visibile(npc_id, visibile)
+    return _risposta_toggle_visibile(visibile, "lista_npc")
 
 
 # --- FAZIONI ---
@@ -482,6 +681,9 @@ def dettaglio_fazione(fazione_id):
     if not fazione:
         flash("Fazione non trovata.")
         return redirect(url_for("lista_fazioni"))
+    if vista_ristretta():
+        fazione["membri"] = _solo_visibili(fazione["membri"])
+        fazione["territori"] = _solo_visibili(fazione["territori"])
     return render_template("fazioni_dettaglio.html", active="fazioni", fazione=fazione)
 
 
@@ -491,9 +693,11 @@ def nuova_fazione():
     if request.method == "POST":
         kwargs = _kwargs_da_form(request.form, ["nome_popolare", "ideologia", "territorio", "stato_attuale", "note"])
         kwargs["relazione_pg"] = request.form.get("relazione_pg", "neutrale")
-        kwargs["attiva"] = int(request.form.get("attiva", 1))
-        db.upsert_fazione(request.form["nome"], **kwargs)
-        flash(f"Fazione '{request.form['nome']}' salvata.")
+        kwargs["attiva"] = _int_o(request.form.get("attiva"), 1)
+        nome = _nome_da_form()
+        esisteva = db.esiste_nome("fazioni", nome)
+        db.upsert_fazione(nome, **kwargs)
+        flash(_messaggio_salvataggio("Fazione", nome, esisteva, salvato="salvata"))
         return redirect(url_for("lista_fazioni"))
     return render_template("fazioni_form.html", active="fazioni", fazione=None)
 
@@ -509,9 +713,14 @@ def edita_fazione(fazione_id):
     if request.method == "POST":
         kwargs = _kwargs_da_form(request.form, ["nome_popolare", "ideologia", "territorio", "stato_attuale", "note"], svuota=True)
         kwargs["relazione_pg"] = request.form.get("relazione_pg", "neutrale")
-        kwargs["attiva"] = int(request.form.get("attiva", 1))
-        db.upsert_fazione(request.form["nome"], **kwargs)
-        flash(f"Fazione '{request.form['nome']}' aggiornata.")
+        kwargs["attiva"] = _int_o(request.form.get("attiva"), 1)
+        nome = _nome_da_form()
+        try:
+            db.update_fazione(fazione_id, nome, **kwargs)
+        except db.NomeDuplicato:
+            flash(f"Esiste già un'altra fazione di nome '{nome}': scegli un nome diverso.")
+            return redirect(url_for("edita_fazione", fazione_id=fazione_id))
+        flash(f"Fazione '{nome}' aggiornata.")
         return redirect(url_for("dettaglio_fazione", fazione_id=fazione_id))
 
     return render_template("fazioni_form.html", active="fazioni", fazione=fazione)
@@ -544,6 +753,9 @@ def dettaglio_location(location_id):
     if vista_ristretta() and not location.get("visibile_giocatrice"):
         flash("Questo luogo non è ancora disponibile.")
         return redirect(url_for("lista_locations"))
+    if vista_ristretta():
+        location["npc_presenti"] = _solo_visibili(location["npc_presenti"])
+        location["quest_collegate"] = _solo_visibili(location["quest_collegate"])
     return render_template("locations_dettaglio.html", active="locations", location=location)
 
 
@@ -553,9 +765,11 @@ def nuova_location():
     if request.method == "POST":
         kwargs = _kwargs_da_form(request.form, ["tipo", "descrizione_breve", "stato_attuale", "note"])
         if request.form.get("fazione_controllante_id"):
-            kwargs["fazione_controllante_id"] = int(request.form["fazione_controllante_id"])
-        db.upsert_location(request.form["nome"], **kwargs)
-        flash(f"Luogo '{request.form['nome']}' salvato.")
+            kwargs["fazione_controllante_id"] = _int_or_none(request.form["fazione_controllante_id"])
+        nome = _nome_da_form()
+        esisteva = db.esiste_nome("locations", nome)
+        db.upsert_location(nome, **kwargs)
+        flash(_messaggio_salvataggio("Luogo", nome, esisteva))
         return redirect(url_for("lista_locations"))
 
     fazioni = db.get_all_fazioni_full()
@@ -573,12 +787,17 @@ def edita_location(location_id):
     if request.method == "POST":
         kwargs = _kwargs_da_form(request.form, ["tipo", "descrizione_breve", "stato_attuale", "note"], svuota=True)
         kwargs["fazione_controllante_id"] = _int_or_none(request.form.get("fazione_controllante_id"))
-        db.upsert_location(request.form["nome"], **kwargs)
+        nome = _nome_da_form()
+        try:
+            db.update_location(location_id, nome, **kwargs)
+        except db.NomeDuplicato:
+            flash(f"Esiste già un altro luogo di nome '{nome}': scegli un nome diverso.")
+            return redirect(url_for("edita_location", location_id=location_id))
         errore_sfondo = _salva_sfondo_location_da_form(location_id)
         if errore_sfondo:
-            flash(f"Luogo '{request.form['nome']}' aggiornato, ma lo sfondo non è stato salvato: {errore_sfondo}")
+            flash(f"Luogo '{nome}' aggiornato, ma lo sfondo non è stato salvato: {errore_sfondo}")
             return redirect(url_for("edita_location", location_id=location_id))
-        flash(f"Luogo '{request.form['nome']}' aggiornato.")
+        flash(f"Luogo '{nome}' aggiornato.")
         return redirect(url_for("dettaglio_location", location_id=location_id))
 
     fazioni = db.get_all_fazioni_full()
@@ -638,17 +857,18 @@ def elimina_location(location_id):
 @app.route("/locations/<int:location_id>/toggle-visibile", methods=["POST"])
 @solo_master
 def location_toggle_visibile(location_id):
-    db.set_location_visibile(location_id, not db.get_location_visibile(location_id))
-    return redirect(url_for("lista_locations"))
+    visibile = not db.get_location_visibile(location_id)
+    db.set_location_visibile(location_id, visibile)
+    return _risposta_toggle_visibile(visibile, "lista_locations")
 
 
 # --- QUEST ---
 
 @app.route("/quest")
 def lista_quest():
-    quest_list = db.get_all_quest_full()
+    quest_list = db.get_all_quest_full(solo_luoghi_visibili=vista_ristretta())
     if vista_ristretta():
-        quest_list = [q for q in quest_list if q.get("visibile_giocatrice")]
+        quest_list = _solo_visibili(quest_list)
     return render_template("quest_lista.html", active="quest", quest_list=quest_list)
 
 
@@ -661,6 +881,9 @@ def dettaglio_quest(quest_id):
     if vista_ristretta() and not quest.get("visibile_giocatrice"):
         flash("Questo incarico non è ancora disponibile.")
         return redirect(url_for("lista_quest"))
+    if vista_ristretta():
+        quest["npc_coinvolti"] = _solo_visibili(quest["npc_coinvolti"])
+        quest["locations_collegate"] = _solo_visibili(quest["locations_collegate"])
     return render_template("quest_dettaglio.html", active="quest", quest=quest)
 
 
@@ -674,15 +897,18 @@ def nuova_quest():
         location_ids = request.form.getlist("location_ids")
         if not location_ids and request.form.get("location_id"):
             location_ids = [request.form["location_id"]]
+        location_ids = [i for i in map(_int_or_none, location_ids) if i is not None]
         if location_ids:
-            kwargs["location_id"] = int(location_ids[0])
+            kwargs["location_id"] = location_ids[0]
         if request.form.get("sessione_inizio"):
-            kwargs["sessione_inizio"] = int(request.form["sessione_inizio"])
+            kwargs["sessione_inizio"] = _int_or_none(request.form["sessione_inizio"])
         if request.form.get("sessione_fine"):
-            kwargs["sessione_fine"] = int(request.form["sessione_fine"])
-        quest_id = db.upsert_quest(request.form["nome"], **kwargs)
+            kwargs["sessione_fine"] = _int_or_none(request.form["sessione_fine"])
+        nome = _nome_da_form()
+        esisteva = db.esiste_nome("quest", nome)
+        quest_id = db.upsert_quest(nome, **kwargs)
         db.set_locations_per_quest(quest_id, location_ids)
-        flash(f"Incarico '{request.form['nome']}' salvato.")
+        flash(_messaggio_salvataggio("Incarico", nome, esisteva))
         return redirect(url_for("dettaglio_quest", quest_id=quest_id))
 
     locations = db.get_all_locations()
@@ -704,12 +930,18 @@ def edita_quest(quest_id):
         location_ids = request.form.getlist("location_ids")
         if not location_ids and request.form.get("location_id"):
             location_ids = [request.form["location_id"]]
-        kwargs["location_id"] = int(location_ids[0]) if location_ids else None
+        location_ids = [i for i in map(_int_or_none, location_ids) if i is not None]
+        kwargs["location_id"] = location_ids[0] if location_ids else None
         kwargs["sessione_inizio"] = _int_or_none(request.form.get("sessione_inizio"))
         kwargs["sessione_fine"] = _int_or_none(request.form.get("sessione_fine"))
-        updated_id = db.update_quest(quest_id, request.form["nome"], **kwargs)
-        db.set_locations_per_quest(updated_id, location_ids)
-        flash(f"Incarico '{request.form['nome']}' aggiornato.")
+        nome = _nome_da_form()
+        try:
+            db.update_quest(quest_id, nome, **kwargs)
+        except db.NomeDuplicato:
+            flash(f"Esiste già un altro incarico di nome '{nome}': scegli un nome diverso.")
+            return redirect(url_for("edita_quest", quest_id=quest_id))
+        db.set_locations_per_quest(quest_id, location_ids)
+        flash(f"Incarico '{nome}' aggiornato.")
         return redirect(url_for("dettaglio_quest", quest_id=quest_id))
 
     locations = db.get_all_locations()
@@ -727,8 +959,9 @@ def elimina_quest(quest_id):
 @app.route("/quest/<int:quest_id>/toggle-visibile", methods=["POST"])
 @solo_master
 def quest_toggle_visibile(quest_id):
-    db.set_quest_visibile(quest_id, not db.get_quest_visibile(quest_id))
-    return redirect(url_for("lista_quest"))
+    visibile = not db.get_quest_visibile(quest_id)
+    db.set_quest_visibile(quest_id, visibile)
+    return _risposta_toggle_visibile(visibile, "lista_quest")
 
 
 @app.route("/quest/<int:quest_id>/collega-npc", methods=["GET", "POST"])
@@ -740,7 +973,10 @@ def collega_npc_quest(quest_id):
         return redirect(url_for("lista_quest"))
 
     if request.method == "POST":
-        npc_id = int(request.form["npc_id"])
+        npc_id = _int_or_none(request.form.get("npc_id"))
+        if npc_id is None:
+            flash("Scegli un personaggio da collegare.")
+            return redirect(url_for("collega_npc_quest", quest_id=quest_id))
         ruolo = db.testo_o_null(request.form.get("ruolo_nella_quest"))
         db.link_npc_quest(quest_id, npc_id, ruolo_nella_quest=ruolo)
         flash("Personaggio collegato all'incarico.")
@@ -751,6 +987,16 @@ def collega_npc_quest(quest_id):
 
 
 # --- EVENTI ---
+
+def _evento_da_form():
+    """(sessione, riassunto) di un evento; (None, None) con un avviso se manca qualcosa."""
+    sessione = _int_or_none(request.form.get("sessione"))
+    riassunto = (request.form.get("riassunto") or "").strip()
+    if sessione is None or not riassunto:
+        flash("Servono il numero della sessione e un riassunto.")
+        return None, None
+    return sessione, riassunto
+
 
 @app.route("/eventi")
 def lista_eventi():
@@ -763,9 +1009,12 @@ def lista_eventi():
 def nuovo_evento():
     if request.method == "POST":
         location_id = _int_or_none(request.form.get("location_id"))
+        sessione, riassunto = _evento_da_form()
+        if sessione is None:
+            return redirect(url_for("nuovo_evento"))
         db.add_evento(
-            sessione=int(request.form["sessione"]),
-            riassunto=request.form["riassunto"],
+            sessione=sessione,
+            riassunto=riassunto,
             conseguenze_attive=db.testo_o_null(request.form.get("conseguenze_attive")),
             location_id=location_id,
         )
@@ -785,10 +1034,13 @@ def edita_evento(evento_id):
         return redirect(url_for("lista_eventi"))
 
     if request.method == "POST":
+        sessione, riassunto = _evento_da_form()
+        if sessione is None:
+            return redirect(url_for("edita_evento", evento_id=evento_id))
         db.update_evento(
             evento_id,
-            sessione=int(request.form["sessione"]),
-            riassunto=request.form["riassunto"],
+            sessione=sessione,
+            riassunto=riassunto,
             conseguenze_attive=db.testo_o_null(request.form.get("conseguenze_attive")),
             location_id=_int_or_none(request.form.get("location_id")),
         )
@@ -860,8 +1112,12 @@ def lista_fatti():
 def nuovo_fatto():
     if request.method == "POST":
         sessione = _int_or_none(request.form.get("sessione"))
+        descrizione = (request.form.get("descrizione") or "").strip()
+        if not descrizione:
+            flash("Scrivi la verità da registrare.")
+            return redirect(url_for("nuovo_fatto"))
         db.add_fatto_accertato(
-            descrizione=request.form["descrizione"],
+            descrizione=descrizione,
             sessione=sessione,
             rilevanza=request.form.get("rilevanza", "media"),
         )
@@ -1033,7 +1289,7 @@ def pg_stato_page():
         kwargs = _kwargs_da_form(request.form, [
             "nome", "condizione_fisica", "ferite_attive", "equipaggiamento", "risorse", "abilita_acquisite", "note"
         ], svuota=True)
-        kwargs["sessione_corrente"] = int(request.form.get("sessione_corrente") or 0)
+        kwargs["sessione_corrente"] = _int_o(request.form.get("sessione_corrente"), 0)
         kwargs["location_attuale_id"] = _int_or_none(request.form.get("location_attuale_id"))
         db.set_pg_stato(**kwargs)
         flash("Stato del personaggio aggiornato.")
@@ -1058,7 +1314,9 @@ def toggle_modalita_giocatrice():
     else:
         session["modalita_giocatrice"] = True
         session.pop("sbloccato", None)
-    return redirect(request.referrer or url_for("home"))
+    provenienza = urlparse(request.referrer or "")
+    ritorno = provenienza.path + (f"?{provenienza.query}" if provenienza.query else "")
+    return redirect(_url_interno(ritorno))
 
 
 # Anti-forza-bruta sulla password master: massimo N tentativi falliti per IP
@@ -1081,14 +1339,10 @@ def _sblocco_in_lockout(ip):
 
 @app.route("/sblocca-modalita", methods=["GET", "POST"])
 def sblocca_modalita():
-    next_url = request.args.get("next") or "/"
-    if not next_url.startswith("/"):
-        next_url = "/"
+    next_url = _url_interno(request.args.get("next"))
 
     if request.method == "POST":
-        next_url = request.form.get("next") or "/"
-        if not next_url.startswith("/"):
-            next_url = "/"
+        next_url = _url_interno(request.form.get("next"))
         ip = request.remote_addr or "?"
         if _sblocco_in_lockout(ip):
             flash("Troppi tentativi falliti. Riprova tra qualche minuto.")
@@ -1121,12 +1375,72 @@ def _salva_tag_da_form(traccia_id, stringa_tag):
     db.set_tag_traccia(traccia_id, ids)
 
 
+def _url_file_audio(traccia, versione_caricato=None):
+    """URL del file di una traccia 'file', con ?v= che cambia a ogni nuovo
+    caricamento (o cambio di file in static/audio/): la cache del browser resta valida."""
+    return url_for("audio_file", traccia_id=traccia["id"],
+                   v=versione_caricato or traccia.get("file_path") or "")
+
+
+def _leggi_audio_caricato():
+    """Legge il file del campo 'file_audio' del form.
+    Ritorna (data, mime, nome) se c'è un file valido, None se il campo è vuoto;
+    solleva ValueError con un messaggio leggibile se il file non va bene."""
+    file = request.files.get("file_audio")
+    if not file or not file.filename:
+        return None
+    ext = os.path.splitext(file.filename)[1].lower()
+    mime = _MIME_PER_EXT_AUDIO.get(ext)
+    if not mime:
+        raise ValueError("Formato audio non supportato. Usa MP3, OGG, M4A, WAV o FLAC.")
+    data = file.read()
+    if not data:
+        raise ValueError("Il file audio è vuoto.")
+    nome = secure_filename(file.filename) or f"brano{ext}"
+    return data, mime, nome
+
+
+def _sorgente_file_da_form(traccia=None):
+    """Decide la sorgente di una traccia di tipo 'file' a partire dal form.
+    Ritorna (file_path, caricato) dove caricato è (data, mime) da salvare o None.
+    Ordine: file appena caricato > file scelto da static/audio/ > file già
+    caricato in precedenza (resta com'è). ValueError se non c'è nessuna sorgente."""
+    nuovo = _leggi_audio_caricato()
+    if nuovo:
+        data, mime, nome = nuovo
+        return nome, (data, mime)
+    file_path = request.form.get("file_path", "").strip()
+    if file_path:
+        if file_path not in db.get_file_audio_disponibili():
+            raise ValueError("File non valido o non trovato in static/audio/.")
+        return file_path, None
+    if traccia and db.get_audio_caricato(traccia["id"], con_dati=False):
+        return traccia["file_path"], None
+    raise ValueError("Carica un file audio oppure scegline uno da static/audio/.")
+
+
+@app.errorhandler(413)
+def _richiesta_troppo_grande(_errore):
+    """Upload oltre MAX_CONTENT_LENGTH: messaggio leggibile invece della pagina 413."""
+    if request.path.startswith("/audio/"):
+        mb = app.config["MAX_CONTENT_LENGTH"] // (1024 * 1024)
+        flash(f"File troppo grande (massimo {mb} MB). Prova un MP3 o un OGG.")
+        return redirect(request.path)
+    return _pagina_errore_http(_errore)
+
+
 @app.route("/audio")
 @solo_master
 def audio_lista():
     tag_filtro = request.args.get("tag")
     tracce = db.get_all_tracce_audio(tag=tag_filtro)
     tag_disponibili = db.get_tutti_tag_audio()
+    caricati = db.get_versioni_audio_caricati()
+    for t in tracce:
+        t["caricato"] = t["id"] in caricati
+        t["n_marcatori"] = len(db.get_marcatori(t))
+        if t.get("tipo_sorgente") == "file":
+            t["url_file"] = _url_file_audio(t, caricati.get(t["id"]))
     return render_template(
         "audio_lista.html",
         active="audio",
@@ -1142,10 +1456,10 @@ def audio_nuova():
     if request.method == "POST":
         tipo_sorgente = request.form.get("tipo_sorgente", "youtube")
         if tipo_sorgente == "file":
-            file_path = request.form.get("file_path", "").strip()
-            disponibili = db.get_file_audio_disponibili()
-            if not file_path or file_path not in disponibili:
-                flash("File non valido o non trovato in static/audio/.")
+            try:
+                file_path, caricato = _sorgente_file_da_form()
+            except ValueError as e:
+                flash(str(e))
                 return redirect(url_for("audio_nuova"))
             traccia_id = db.add_traccia_audio(
                 nome=request.form["nome"],
@@ -1158,13 +1472,18 @@ def audio_nuova():
                 location_id=request.form.get("location_id") or None,
                 quest_id=request.form.get("quest_id") or None,
             )
+            if caricato:
+                db.salva_audio_caricato(traccia_id, *caricato)
+                _salva_tag_da_form(traccia_id, request.form.get("tag", ""))
+                flash("Brano caricato. Ora puoi segnare i marcatori.")
+                return redirect(url_for("audio_marcatori", traccia_id=traccia_id))
         else:
             traccia_id = db.add_traccia_audio(
                 nome=request.form["nome"],
                 categoria="",
                 tipo_sorgente="youtube",
                 youtube_id=request.form["youtube_id"],
-                timestamp_inizio=int(request.form.get("timestamp_inizio") or 0),
+                timestamp_inizio=_int_o(request.form.get("timestamp_inizio"), 0),
                 note=db.testo_o_null(request.form.get("note")),
                 location_id=request.form.get("location_id") or None,
                 quest_id=request.form.get("quest_id") or None,
@@ -1184,6 +1503,8 @@ def audio_nuova():
         traccia=None,
         tag_attuali="",
         file_audio_disponibili=file_audio_disponibili,
+        caricato=None,
+        max_upload_mb=app.config["MAX_CONTENT_LENGTH"] // (1024 * 1024),
     )
 
 
@@ -1204,20 +1525,28 @@ def audio_modifica(traccia_id):
             location_id=_int_or_none(request.form.get("location_id")),
             quest_id=_int_or_none(request.form.get("quest_id")),
         )
+        caricato = None
+        scelto_da_static = False
         if tipo_sorgente == "file":
-            file_path = request.form.get("file_path", "").strip()
-            disponibili = db.get_file_audio_disponibili()
-            if not file_path or file_path not in disponibili:
-                flash("File non valido o non trovato in static/audio/.")
+            try:
+                file_path, caricato = _sorgente_file_da_form(traccia)
+            except ValueError as e:
+                flash(str(e))
                 return redirect(url_for("audio_modifica", traccia_id=traccia_id))
+            scelto_da_static = not caricato and bool(request.form.get("file_path", "").strip())
             campi["file_path"] = file_path
             campi["youtube_id"] = None
             campi["timestamp_inizio"] = 0
         else:
             campi["youtube_id"] = request.form["youtube_id"]
-            campi["timestamp_inizio"] = int(request.form.get("timestamp_inizio") or 0)
+            campi["timestamp_inizio"] = _int_o(request.form.get("timestamp_inizio"), 0)
             campi["file_path"] = None
         db.update_traccia_audio(traccia_id, **campi)
+        if caricato:
+            db.salva_audio_caricato(traccia_id, *caricato)
+        elif scelto_da_static or tipo_sorgente != "file":
+            # La traccia non usa più il file caricato: si libera spazio nel DB.
+            db.elimina_audio_caricato(traccia_id)
         _salva_tag_da_form(traccia_id, request.form.get("tag", ""))
         return redirect(url_for("audio_lista"))
 
@@ -1234,6 +1563,8 @@ def audio_modifica(traccia_id):
         traccia=traccia,
         tag_attuali=tag_attuali,
         file_audio_disponibili=file_audio_disponibili,
+        caricato=db.get_audio_caricato(traccia_id, con_dati=False),
+        max_upload_mb=app.config["MAX_CONTENT_LENGTH"] // (1024 * 1024),
     )
 
 
@@ -1242,6 +1573,96 @@ def audio_modifica(traccia_id):
 def audio_elimina(traccia_id):
     db.delete_traccia_audio(traccia_id)
     return redirect(url_for("audio_lista"))
+
+
+@app.route("/audio/<int:traccia_id>/file")
+@solo_master
+def audio_file(traccia_id):
+    """I byte di una traccia di tipo file, per il player del copione e l'editor
+    dei marcatori: dal DB se caricata dall'app, altrimenti da static/audio/.
+    Il browser la scarica una volta intera (niente Range): l'URL porta ?v=<versione>,
+    quindi può restare in cache a lungo."""
+    traccia = db.get_traccia_audio(traccia_id)
+    if not traccia or traccia.get("tipo_sorgente") != "file":
+        abort(404)
+    caricato = db.get_audio_caricato(traccia_id)
+    if caricato:
+        mime = caricato["mime"] if caricato["mime"] in _MIME_AUDIO_CONSENTITI else "application/octet-stream"
+        response = make_response(bytes(caricato["data"]))
+        response.headers.set("Content-Type", mime)
+        response.set_etag(f"audio-{traccia_id}-{caricato['versione']}-{caricato['dimensione']}")
+        # Range: i lettori <audio> della lista tracce ne hanno bisogno per il seek
+        response = response.make_conditional(request, accept_ranges=True,
+                                              complete_length=caricato["dimensione"])
+    else:
+        file_path = traccia.get("file_path")
+        if not file_path or file_path not in db.get_file_audio_disponibili():
+            abort(404)
+        # conditional=True gestisce già ETag e Range
+        response = send_from_directory(os.path.join(app.static_folder, "audio"), file_path, conditional=True)
+    response.headers.set("X-Content-Type-Options", "nosniff")
+    # private: solo il browser del master, mai cache condivise
+    response.headers.set("Cache-Control", "private, max-age=31536000")
+    return response
+
+
+def _valida_marcatori(grezzi):
+    """Valida la lista dei marcatori inviata dall'editor. Ritorna la lista pulita
+    o solleva ValueError. Ogni marcatore: nome (unico, è quello che @cue richiama),
+    tempo in secondi, loop_da facoltativo (inizio del pezzo da ripetere in attesa)."""
+    if not isinstance(grezzi, list) or len(grezzi) > 100:
+        raise ValueError("Lista marcatori non valida.")
+    puliti, nomi = [], set()
+    for m in grezzi:
+        if not isinstance(m, dict):
+            raise ValueError("Marcatore non valido.")
+        nome = str(m.get("nome") or "").strip()[:60]
+        if not nome:
+            raise ValueError("Ogni marcatore ha bisogno di un nome.")
+        if nome.lower() in nomi:
+            raise ValueError(f"Il nome '{nome}' è usato due volte: @cue non saprebbe quale scegliere.")
+        nomi.add(nome.lower())
+        try:
+            tempo = round(float(m.get("tempo")), 3)
+            loop_da = m.get("loop_da")
+            loop_da = None if loop_da in (None, "") else round(float(loop_da), 3)
+        except (TypeError, ValueError):
+            raise ValueError(f"Tempi non validi per '{nome}'.")
+        if not (0 <= tempo <= 6 * 3600):
+            raise ValueError(f"Tempo fuori dal brano per '{nome}'.")
+        if loop_da is not None and not (0 <= loop_da <= tempo - 0.1):
+            raise ValueError(f"Per '{nome}' l'inizio del loop deve stare prima del marcatore.")
+        puliti.append({"nome": nome, "tempo": tempo, "loop_da": loop_da})
+    return sorted(puliti, key=lambda m: m["tempo"])
+
+
+@app.route("/audio/<int:traccia_id>/marcatori", methods=["GET", "POST"])
+@solo_master
+def audio_marcatori(traccia_id):
+    traccia = db.get_traccia_audio(traccia_id)
+    if not traccia:
+        if request.method == "POST":
+            return jsonify({"errore": "Traccia non trovata."}), 404
+        flash("Traccia non trovata.")
+        return redirect(url_for("audio_lista"))
+    if request.method == "POST":
+        try:
+            marcatori = _valida_marcatori((request.get_json(silent=True) or {}).get("marcatori"))
+        except ValueError as e:
+            return jsonify({"errore": str(e)}), 400
+        db.set_marcatori(traccia_id, marcatori)
+        return jsonify({"marcatori": marcatori})
+    if traccia.get("tipo_sorgente") != "file":
+        flash("I marcatori funzionano solo con i brani caricati o i file audio, non con YouTube.")
+        return redirect(url_for("audio_modifica", traccia_id=traccia_id))
+    caricato = db.get_audio_caricato(traccia_id, con_dati=False)
+    return render_template(
+        "audio_marcatori.html",
+        active="audio",
+        traccia=traccia,
+        marcatori=db.get_marcatori(traccia),
+        url_file=_url_file_audio(traccia, caricato["versione"] if caricato else None),
+    )
 
 
 @app.route("/audio/tag")
@@ -1323,6 +1744,33 @@ def audio_json():
 @app.route("/ping")
 def ping():
     return '', 204
+
+
+@app.route("/salute")
+def salute():
+    """Controllo di salute che passa dal database, al contrario di /ping.
+
+    Serve a due cose: tenere attivo il progetto Supabase (il piano gratuito lo
+    mette in pausa dopo una settimana senza attività sul database) e misurare
+    quanto dista il database dal server: `db_ms` è il tempo di una query
+    minima, cioè il costo fisso che ogni query dell'app paga in rete."""
+    try:
+        conn = db.get_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT 1")  # la prima può includere l'apertura della connessione
+        cur.fetchone()
+        t0 = time.perf_counter()
+        cur.execute("SELECT 1")
+        cur.fetchone()
+        db_ms = round((time.perf_counter() - t0) * 1000, 1)
+        cur.close()
+        conn.close()
+    except Exception:  # noqa: BLE001 - qualunque guasto del database è "non in salute"
+        app.logger.exception("Controllo di salute fallito")
+        return jsonify({"ok": False}), 503
+    risposta = jsonify({"ok": True, "db_ms": db_ms})
+    risposta.headers["Cache-Control"] = "no-store"
+    return risposta
 
 
 if __name__ == "__main__":

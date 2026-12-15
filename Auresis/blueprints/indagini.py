@@ -1,6 +1,8 @@
 import json
 import math
 import re
+import threading
+import time
 from datetime import datetime
 
 import db
@@ -9,6 +11,38 @@ from flask import Blueprint, abort, flash, jsonify, redirect, render_template, r
     Response
 
 bp = Blueprint("indagini", __name__, url_prefix="/indagini")
+
+# Cache brevissima (per processo) delle risposte di polling: con più schede
+# aperte sulla stessa indagine, lo stato si calcola una volta al secondo
+# invece che a ogni richiesta. Le scritture (POST) la svuotano per intero.
+_CACHE_POLLING_TTL_S = 1.0
+_cache_polling = {}
+_cache_polling_lock = threading.Lock()
+
+
+def _polling_in_cache(chiave, calcola):
+    """Ritorna una Response JSON fresca di al massimo _CACHE_POLLING_TTL_S.
+    `calcola()` produce la risposta (Response o tupla (Response, status))."""
+    ora = time.monotonic()
+    with _cache_polling_lock:
+        voce = _cache_polling.get(chiave)
+    if voce and ora - voce[0] < _CACHE_POLLING_TTL_S:
+        corpo, status = voce[1], voce[2]
+    else:
+        risposta = calcola()
+        resp, status = risposta if isinstance(risposta, tuple) else (risposta, risposta.status_code)
+        corpo = resp.get_data()
+        with _cache_polling_lock:
+            _cache_polling[chiave] = (ora, corpo, status)
+    return Response(corpo, status=status, mimetype="application/json")
+
+
+@bp.after_request
+def _svuota_cache_polling_dopo_scrittura(resp):
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        with _cache_polling_lock:
+            _cache_polling.clear()
+    return resp
 
 
 def _json_per_script(obj):
@@ -88,6 +122,16 @@ def _redigi_nodi_non_scoperti(nodi):
 _ARTICOLO_INIZIALE = re.compile(r"^(?:(?:il|lo|la|i|gli|le|un|uno|una)\s+|l'|un')", re.IGNORECASE)
 
 
+def _etichetta_lista(nodo):
+    """Voce del nodo nella lista "Da esaminare": il punto d'interesse se c'è,
+    altrimenti il titolo, così in lista c'è ogni indizio elencato al tavolo.
+    Le rivelazioni senza punto d'interesse restano fuori: il titolo le anticiperebbe."""
+    etichetta = (nodo.get("punto_interesse") or "").strip()
+    if etichetta or nodo.get("tipo_speciale") == "rivelazione":
+        return etichetta
+    return (nodo.get("titolo") or "").strip()
+
+
 def _chiave_punto_extra(scena, etichetta):
     return f"{scena}|{etichetta.strip().casefold()}"
 
@@ -95,9 +139,9 @@ def _chiave_punto_extra(scena, etichetta):
 def _punti_interesse(nodi, stati_sblocco, scena_corrente, punti_extra, extra_esaminati, per_master=False):
     """Cosa si può esaminare nella scena corrente, per la lista "Da esaminare".
 
-    Le voci vengono dall'etichetta player-safe dei nodi (punto_interesse) e dalle
+    Le voci vengono dai nodi della scena (_etichetta_lista) e dalle
     esche della scena (cose da guardare che non nascondono indizi). Solo la scena
-    in corso, mai titoli o descrizioni. Più indizi con la stessa etichetta sono
+    in corso, mai descrizioni. Più indizi con la stessa etichetta sono
     una voce sola, esaminata appena uno è scoperto: la lista non tradisce quanti
     indizi nasconde un oggetto. L'ordine è alfabetico, così le esche non si
     riconoscono dalla posizione. Il flag "esca" va solo al master."""
@@ -107,7 +151,7 @@ def _punti_interesse(nodi, stati_sblocco, scena_corrente, punti_extra, extra_esa
         return voci.setdefault(etichetta.casefold(), {"etichetta": etichetta, "esaminato": False, "nodi": 0})
 
     for n in nodi:
-        etichetta = (n.get("punto_interesse") or "").strip()
+        etichetta = _etichetta_lista(n)
         if not etichetta or n["numero_nodo"] // 10 != scena_corrente:
             continue
         v = voce(etichetta)
@@ -132,13 +176,15 @@ def _lista_mostrata(cronologia, scena):
     return bool(mostrate) and scena in json.loads(mostrate)
 
 
-def _punti_interesse_indagine(indagine_id, nodi, stati_sblocco, cronologia, scena_corrente, per_master=False):
+def _punti_interesse_indagine(indagine_id, nodi, stati_sblocco, cronologia, scena_corrente, per_master=False,
+                              scene=None):
+    """`scene` (facoltativo) è db.get_scene_info(): evita di rileggere le scene."""
     if not per_master and not _lista_mostrata(cronologia, scena_corrente):
         return []
     esaminati = cronologia.get("punti_extra_esaminati") if cronologia else None
     return _punti_interesse(
         nodi, stati_sblocco, scena_corrente,
-        db.get_punti_extra(indagine_id),
+        scene["punti_extra"] if scene else db.get_punti_extra(indagine_id),
         set(json.loads(esaminati)) if esaminati else set(),
         per_master=per_master,
     )
@@ -153,7 +199,7 @@ def _tacche_orologio(nodi, stati_sblocco, scena, punti_extra, extra_esaminati):
     for n in nodi:
         if n["numero_nodo"] // 10 != scena:
             continue
-        etichetta = (n.get("punto_interesse") or "").strip().casefold()
+        etichetta = _etichetta_lista(n).casefold()
         if etichetta:
             etichette_nodi.add(etichetta)
         if stati_sblocco.get(n["id"], {}).get("scoperto"):
@@ -165,32 +211,70 @@ def _tacche_orologio(nodi, stati_sblocco, scena, punti_extra, extra_esaminati):
     return len(esaminati)
 
 
-def _orologio(indagine_id, nodi, stati_sblocco, cronologia, scena):
+def _orologio(indagine_id, nodi, stati_sblocco, cronologia, scena, scene=None):
     """Stato dell'orologio della scena, o None se la scena non lo prevede.
     {"tacche", "soglia", "base", "sirena"}: base sono le tacche contate dalla
     cronologia, tacche includono la correzione manuale del master; sirena dice
     se passata la soglia parte da sola la sirena. Va anche alla player view,
     ma solo per la scena in corso: quali altre scene abbiano l'orologio
-    anticiperebbe il copione."""
-    abilitato, soglia, sirena = db.get_orologio_scena(indagine_id, scena)
+    anticiperebbe il copione. `scene` (facoltativo) è db.get_scene_info()."""
+    if scene:
+        abilitato, soglia, sirena = scene["orologi"].get(scena, (False, None, False))
+    else:
+        abilitato, soglia, sirena = db.get_orologio_scena(indagine_id, scena)
     if not abilitato:
         return None
     esaminati = cronologia.get("punti_extra_esaminati") if cronologia else None
     base = _tacche_orologio(
-        nodi, stati_sblocco, scena, db.get_punti_extra(indagine_id),
+        nodi, stati_sblocco, scena, scene["punti_extra"] if scene else db.get_punti_extra(indagine_id),
         set(json.loads(esaminati)) if esaminati else set())
     tacche = max(0, base + db.get_orologio_offset(cronologia, scena))
     return {"tacche": tacche, "soglia": soglia, "base": base, "sirena": sirena}
 
 
-def _orologio_player(*args):
+def _orologio_player(*args, **kwargs):
     """Per la giocatrice la sirena compare solo una volta passata la soglia:
     prima, il sorgente della pagina non deve dire che qualcosa sta per suonare."""
-    stato = _orologio(*args)
+    stato = _orologio(*args, **kwargs)
     if not stato:
         return None
     oltre = bool(stato["soglia"]) and stato["tacche"] > stato["soglia"]
     return {"tacche": stato["tacche"], "soglia": stato["soglia"], "sirena": stato["sirena"] and oltre}
+
+
+def _alba(indagine_id, cronologia, scene=None):
+    """Stato dell'alba, il tempo della partita: vive nella cronologia, non in
+    una scena, e convive con l'orologio di scena. {"attiva", "tacche",
+    "soglia", "sirena", "in_ritardo"}; None se l'indagine non la prevede e non
+    è accesa. In ritardo da soglia tacche in su. `scene`: db.get_scene_info()."""
+    if scene is not None:
+        config = scene["alba"][:2] if scene["alba"] else None
+    else:
+        config = db.get_alba_config(indagine_id)
+    attiva = bool(cronologia and cronologia.get("alba_attiva"))
+    if not config and not attiva:
+        return None
+    soglia, sirena = config or (None, False)
+    tacche = int(cronologia.get("alba_tacche") or 0) if attiva else 0
+    return {"attiva": attiva, "tacche": tacche, "soglia": soglia, "sirena": sirena,
+            "in_ritardo": bool(soglia) and tacche >= soglia}
+
+
+def _luce_alba(tacche, soglia):
+    """Quanto è salito il sole, da 0 (alba fredda) a 1 (sole alto). Alla soglia
+    è già giorno fatto; una tacca oltre è pieno mezzogiorno."""
+    passi = (soglia + 1) if soglia else 3
+    return round(min(1.0, tacche / passi), 3)
+
+
+def _alba_player(*args, **kwargs):
+    """Alla giocatrice solo la luce e un contatore di passi (serve al suono a
+    ogni tacca): né soglia né esito. None se l'alba è spenta."""
+    stato = _alba(*args, **kwargs)
+    if not stato or not stato["attiva"]:
+        return None
+    return {"luce": _luce_alba(stato["tacche"], stato["soglia"]), "passi": stato["tacche"],
+            "sirena": stato["sirena"]}
 
 
 def _merge_sblocco_in_nodi(nodi, stati_sblocco):
@@ -202,10 +286,12 @@ def _merge_sblocco_in_nodi(nodi, stati_sblocco):
     return nodi
 
 
-def _scene_gifs_dirette(indagine_id):
+def _scene_gifs_dirette(indagine_id, scene_gifs=None):
     """Solo le immagini impostate sulla scena stessa (per i campi dell'editor)."""
     out = {}
-    for numero, info in db.get_scene_gifs(indagine_id).items():
+    if scene_gifs is None:
+        scene_gifs = db.get_scene_gifs(indagine_id)
+    for numero, info in scene_gifs.items():
         if info["has_file"]:
             out[numero] = url_for(
                 ".indagini_scena_sfondo",
@@ -218,11 +304,13 @@ def _scene_gifs_dirette(indagine_id):
     return out
 
 
-def _scene_gifs_ereditate(indagine_id):
+def _scene_gifs_ereditate(indagine_id, sfondi=None):
     """Sfondi ereditati dal luogo della scena (o dal primo antenato che ne ha uno).
     {numero_scena: (url, nome_luogo)}"""
     out = {}
-    for numero, info in db.get_sfondi_ereditati(indagine_id).items():
+    if sfondi is None:
+        sfondi = db.get_sfondi_ereditati(indagine_id)
+    for numero, info in sfondi.items():
         if info["has_file"]:
             url = url_for("indagini.sfondo_location", location_id=info["location_id"], v=info["versione"])
         else:
@@ -231,11 +319,13 @@ def _scene_gifs_ereditate(indagine_id):
     return out
 
 
-def _scene_gifs_display(indagine_id):
+def _scene_gifs_display(indagine_id, scene=None):
     """Sfondo effettivo per scena: immagine propria, altrimenti quella del luogo.
-    Le scene senza nessuno dei due cadono sullo sfondo di default lato client."""
-    out = {n: url for n, (url, _) in _scene_gifs_ereditate(indagine_id).items()}
-    out.update(_scene_gifs_dirette(indagine_id))
+    Le scene senza nessuno dei due cadono sullo sfondo di default lato client.
+    `scene` (facoltativo) è db.get_scene_info(indagine_id, con_sfondi=True)."""
+    ereditate = _scene_gifs_ereditate(indagine_id, scene["sfondi_ereditati"] if scene else None)
+    out = {n: url for n, (url, _) in ereditate.items()}
+    out.update(_scene_gifs_dirette(indagine_id, scene["scene_gifs"] if scene else None))
     return out
 
 
@@ -311,15 +401,21 @@ def _lavagna_player(cronologia_attiva, scoperti_ids):
     return out
 
 
-def _spegni_hud_se_solo_gif(indagine_id, scena, stato):
+def _spegni_hud_se_solo_gif(indagine_id, scena, stato, scene=None):
     """Nelle scene "solo GIF" la player view mostra soltanto lo sfondo: lista,
-    orologio e lavagna non partono proprio, così niente compare (né suona) per
-    errore. Il flag riguarda solo la scena in corso, come per l'orologio."""
-    solo = db.scena_e_solo_gif(indagine_id, scena)
+    orologio, alba e lavagna non partono proprio, così niente compare (né suona) per
+    errore. Il flag riguarda solo la scena in corso, come per l'orologio.
+    `scene` (db.get_scene_info) evita una query quando il polling l'ha già."""
+    if scene is not None:
+        solo = bool(scene["scene_gifs"].get(scena, {}).get("solo_gif"))
+    else:
+        solo = db.scena_e_solo_gif(indagine_id, scena)
     stato["solo_gif"] = solo
     if solo:
         stato["punti_interesse"] = []
         stato["orologio"] = None
+        # L'alba tingerebbe la GIF (e la sua sirena potrebbe suonare)
+        stato["alba"] = None
         stato["lavagna"]["attiva"] = False
     return stato
 
@@ -415,6 +511,7 @@ def indagini_editor(indagine_id):
         scene_lavagna=scene_lavagna,
         scene_solo_gif=scene_solo_gif,
         scene_orologio=db.get_orologi_scene(indagine_id),
+        scene_alba=db.get_scene_alba(indagine_id),
         locations=db.get_all_locations(),
     )
 
@@ -433,6 +530,10 @@ def indagini_salva_scena_gif(indagine_id, numero_scena):
     db.set_scena_orologio(indagine_id, numero_scena, request.form.get("orologio") == "1",
                           soglia if soglia and soglia > 0 else None,
                           request.form.get("orologio_sirena") == "1")
+    soglia_alba = request.form.get("alba_soglia", type=int)
+    db.set_scena_alba(indagine_id, numero_scena, request.form.get("alba_inizio") == "1",
+                      soglia_alba if soglia_alba and soglia_alba > 0 else None,
+                      request.form.get("alba_sirena") == "1")
     if request.form.get("rimuovi_immagine") == "1":
         db.upsert_scena_gif(indagine_id, numero_scena, None)
     return redirect(url_for(".indagini_editor", indagine_id=indagine_id))
@@ -558,6 +659,7 @@ def indagini_live(indagine_id):
     nodi = _merge_sblocco_in_nodi(nodi, stati_sblocco)
     stati = _calcola_stati_nodi(nodi, collegamenti, stati_sblocco, scena_corrente=scena_corrente_val)
     cronologie = db.get_cronologie_indagine(indagine_id)
+    info_scene = db.get_scene_gifs(indagine_id)
     graph_data = _json_per_script({
         "nodi": nodi,
         "collegamenti": collegamenti,
@@ -569,11 +671,12 @@ def indagini_live(indagine_id):
             indagine_id, nodi, stati_sblocco, cronologia_attiva, scena_corrente_val, per_master=True),
         "lista_mostrata": _lista_mostrata(cronologia_attiva, scena_corrente_val),
         "orologio": _orologio(indagine_id, nodi, stati_sblocco, cronologia_attiva, scena_corrente_val),
+        "alba": _alba(indagine_id, cronologia_attiva),
         # Le scene lavagna di solito non hanno indizi: senza questo elenco
         # "Avanza →" non ci arriverebbe mai. Vista solo master.
-        "scene_lavagna": sorted(n for n, info in db.get_scene_gifs(indagine_id).items() if info["lavagna"]),
+        "scene_lavagna": sorted(n for n, info in info_scene.items() if info["lavagna"]),
         # Idem per le scene "solo GIF": il finale di solito è senza indizi.
-        "scene_solo_gif": sorted(n for n, info in db.get_scene_gifs(indagine_id).items() if info["solo_gif"]),
+        "scene_solo_gif": sorted(n for n, info in info_scene.items() if info["solo_gif"]),
     })
     return render_template(
         "indagini_live.html",
@@ -588,15 +691,20 @@ def indagini_live(indagine_id):
 @bp.route("/<int:indagine_id>/stato-live")
 @richiedi_master
 def indagini_stato_live(indagine_id):
+    return _polling_in_cache(("live", indagine_id), lambda: _stato_live(indagine_id))
+
+
+def _stato_live(indagine_id):
     """API JSON per sincronizzare la vista live master con comandi esterni
     come copione, player controls e toggle sipario."""
     indagine = db.get_indagine(indagine_id)
     if not indagine:
         return jsonify({"error": "non trovata"}), 404
-    nodi = db.get_nodi_indagine(indagine_id)
-    collegamenti = db.get_collegamenti(indagine_id)
     cronologia_attiva = db.get_cronologia_attiva(indagine_id)
-    stati_sblocco = db.get_stato_nodi_cronologia(cronologia_attiva["id"]) if cronologia_attiva else {}
+    nodi, stati_sblocco = db.get_nodi_con_stato(
+        indagine_id, cronologia_attiva["id"] if cronologia_attiva else None)
+    collegamenti = db.get_collegamenti(indagine_id)
+    scene = db.get_scene_info(indagine_id)
     scena_corrente_val = _scena_corrente_effettiva(nodi, cronologia_attiva)
     stati = _calcola_stati_nodi(nodi, collegamenti, stati_sblocco, scena_corrente=scena_corrente_val)
     return jsonify({
@@ -605,9 +713,12 @@ def indagini_stato_live(indagine_id):
         "sipario_aperto": cronologia_attiva.get("sipario_aperto", False) if cronologia_attiva else False,
         "stati": stati,
         "punti_interesse": _punti_interesse_indagine(
-            indagine_id, nodi, stati_sblocco, cronologia_attiva, scena_corrente_val, per_master=True),
+            indagine_id, nodi, stati_sblocco, cronologia_attiva, scena_corrente_val, per_master=True,
+            scene=scene),
         "lista_mostrata": _lista_mostrata(cronologia_attiva, scena_corrente_val),
-        "orologio": _orologio(indagine_id, nodi, stati_sblocco, cronologia_attiva, scena_corrente_val),
+        "orologio": _orologio(indagine_id, nodi, stati_sblocco, cronologia_attiva, scena_corrente_val,
+                              scene=scene),
+        "alba": _alba(indagine_id, cronologia_attiva, scene=scene),
     })
 
 
@@ -699,6 +810,10 @@ def indagini_avanza_scena(indagine_id):
     # può poi commutarla a mano (indagini_stato_lavagna).
     lavagna_aperta = db.scena_e_lavagna(indagine_id, nuova_scena)
     db.set_lavagna_aperta(cronologia_attiva["id"], lavagna_aperta)
+    # Entrando nella scena dove parte l'alba, se è spenta si accende a zero
+    # (accesa resta com'è: tornare indietro di scena non la azzera)
+    if nuova_scena in db.get_scene_alba(indagine_id):
+        db.modifica_alba(cronologia_attiva["id"], lambda attiva, tacche: (True, tacche if attiva else 0))
     if nuova_scena == 0:
         db.set_sipario_aperto(cronologia_attiva["id"], True)
         sipario_aperto = True
@@ -718,6 +833,7 @@ def indagini_avanza_scena(indagine_id):
             indagine_id, nodi, stati_sblocco, cronologia_attiva, nuova_scena, per_master=True),
         "lista_mostrata": _lista_mostrata(db.get_cronologia_attiva(indagine_id), nuova_scena),
         "orologio": _orologio(indagine_id, nodi, stati_sblocco, cronologia_attiva, nuova_scena),
+        "alba": _alba(indagine_id, db.get_cronologia_attiva(indagine_id)),
         "cronologia_nuova": {
             "id": cronologia_nuova["id"],
             "nome": cronologia_nuova["nome"],
@@ -744,6 +860,7 @@ def indagini_player(indagine_id):
     scena_corrente_val = _scena_corrente_effettiva(nodi, cronologia_attiva)
     punti_interesse = _punti_interesse_indagine(indagine_id, nodi, stati_sblocco, cronologia_attiva, scena_corrente_val)
     orologio = _orologio_player(indagine_id, nodi, stati_sblocco, cronologia_attiva, scena_corrente_val)
+    alba = _alba_player(indagine_id, cronologia_attiva)
     nodi = _redigi_nodi_non_scoperti(_merge_sblocco_in_nodi(nodi, stati_sblocco))
     scoperti_ids = [nid for nid, stato in stati_sblocco.items() if stato.get("scoperto")]
     scene_gifs = _scene_gifs_display(indagine_id)
@@ -757,6 +874,7 @@ def indagini_player(indagine_id):
         "scene_gifs": scene_gifs_str,
         "punti_interesse": punti_interesse,
         "orologio": orologio,
+        "alba": alba,
         "lavagna": _lavagna_player(cronologia_attiva, scoperti_ids),
     }))
     return render_template(
@@ -769,13 +887,17 @@ def indagini_player(indagine_id):
 
 @bp.route("/<int:indagine_id>/stato-player")
 def indagini_stato_player(indagine_id):
-    return _json_con_etag(_stato_player(indagine_id))
+    # La risposta dipende da chi guarda (404 per le indagini nascoste)
+    chiave = ("player", indagine_id, vista_ristretta())
+    return _json_con_etag(_polling_in_cache(chiave, lambda: _stato_player(indagine_id)))
 
 
 def _json_con_etag(risposta):
     """Risposta JSON con ETag sul contenuto: se non è cambiato niente il
     client riceve un 304 senza corpo (e la pagina non ridisegna nulla)."""
     if isinstance(risposta, tuple):
+        return risposta
+    if risposta.status_code != 200:
         return risposta
     resp = risposta
     resp.add_etag()
@@ -799,16 +921,18 @@ def _stato_player(indagine_id):
             "nodi": [],
             "punti_interesse": _punti_interesse_indagine(indagine_id, nodi, {}, None, prima_scena),
             "orologio": _orologio_player(indagine_id, nodi, {}, None, prima_scena),
+            "alba": None,
             "lavagna": _lavagna_player(None, []),
         }))
-    stati_sblocco = db.get_stato_nodi_cronologia(cronologia_attiva["id"])
+    nodi, stati_sblocco = db.get_nodi_con_stato(indagine_id, cronologia_attiva["id"])
+    scene = db.get_scene_info(indagine_id, con_sfondi=True)
     scoperti_ids = [nodo_id for nodo_id, stato in stati_sblocco.items() if stato.get("scoperto")]
-    scene_gifs = _scene_gifs_display(indagine_id)
+    scene_gifs = _scene_gifs_display(indagine_id, scene)
     scene_gifs_str = {str(k): v for k, v in scene_gifs.items()}
     # La pagina player riceve al primo caricamento solo stub dei nodi non
     # scoperti: qui alleghiamo i dati completi dei nodi ormai scoperti, così
     # il frontend può renderizzare quelli rivelati durante la sessione.
-    nodi = _merge_sblocco_in_nodi(db.get_nodi_indagine(indagine_id), stati_sblocco)
+    nodi = _merge_sblocco_in_nodi(nodi, stati_sblocco)
     nodi_scoperti = [n for n in nodi if n.get("scoperto")]
     scena_corrente_val = _scena_corrente_effettiva(nodi, cronologia_attiva)
     return jsonify(_spegni_hud_se_solo_gif(indagine_id, scena_corrente_val, {
@@ -818,10 +942,12 @@ def _stato_player(indagine_id):
         "nodi": nodi_scoperti,
         "scene_gifs": scene_gifs_str,
         "punti_interesse": _punti_interesse_indagine(
-            indagine_id, nodi, stati_sblocco, cronologia_attiva, scena_corrente_val),
-        "orologio": _orologio_player(indagine_id, nodi, stati_sblocco, cronologia_attiva, scena_corrente_val),
+            indagine_id, nodi, stati_sblocco, cronologia_attiva, scena_corrente_val, scene=scene),
+        "orologio": _orologio_player(indagine_id, nodi, stati_sblocco, cronologia_attiva, scena_corrente_val,
+                                     scene=scene),
+        "alba": _alba_player(indagine_id, cronologia_attiva, scene=scene),
         "lavagna": _lavagna_player(cronologia_attiva, scoperti_ids),
-    }))
+    }, scene=scene))
 
 
 @bp.route("/<int:indagine_id>/scene/<int:numero_scena>/punti-extra", methods=["POST"])
@@ -885,6 +1011,33 @@ def indagini_orologio(indagine_id):
     return jsonify({"orologio": _orologio(indagine_id, nodi, stati_sblocco, cronologia, scena)})
 
 
+@bp.route("/<int:indagine_id>/tempo", methods=["GET", "POST"])
+@richiedi_master
+def indagini_tempo(indagine_id):
+    """L'alba dell'indagine, il tempo della partita (bottoni @tempo e
+    @tempo-reset del copione, riquadro Alba della vista live).
+    GET → stato. POST JSON {"azione": "piu" | "meno" | "reset"}: "piu" la
+    accende se è spenta, "reset" la azzera e la spegne (in player view la luce
+    sparisce). Un eventuale "scena" nel JSON è ignorato: l'alba non è di una
+    scena. Risponde {"alba": stato | null}."""
+    if request.method == "POST":
+        azione = (request.get_json(silent=True) or {}).get("azione")
+        if azione not in ("piu", "meno", "reset"):
+            return jsonify({"error": "azione non valida"}), 400
+        cronologia = db.get_cronologia_attiva(indagine_id)
+        if not cronologia:
+            nome = f"Cronologia del {datetime.now().strftime('%d/%m/%Y %H:%M')}"
+            cronologia = db.crea_cronologia(indagine_id, nome)
+        if azione == "piu":
+            applica = lambda attiva, tacche: (True, (tacche if attiva else 0) + 1)
+        elif azione == "meno":
+            applica = lambda attiva, tacche: (attiva, tacche - 1)
+        else:
+            applica = lambda attiva, tacche: (False, 0)
+        db.modifica_alba(cronologia["id"], applica)
+    return jsonify({"alba": _alba(indagine_id, db.get_cronologia_attiva(indagine_id))})
+
+
 @bp.route("/<int:indagine_id>/lista-esamina", methods=["POST"])
 @richiedi_master
 def indagini_lista_esamina(indagine_id):
@@ -924,11 +1077,16 @@ def _lavagna_corrente(indagine_id):
 def indagini_lavagna(indagine_id):
     """Stato della lavagna, per l'aggiornamento rapido mentre è aperta.
     Pubblico come stato-player: contiene solo indizi già scoperti."""
-    indagine = db.get_indagine(indagine_id)
-    if not indagine or _nascosta_alla_giocatrice(indagine):
-        return jsonify({"error": "non trovata"}), 404
-    cronologia, scoperti = _lavagna_corrente(indagine_id)
-    return jsonify(_lavagna_player(cronologia, scoperti))
+    # Interrogata ogni secondo da ogni schermo che ha la lavagna aperta: con
+    # la cache del polling il database la vede una volta al secondo in tutto.
+    def calcola():
+        indagine = db.get_indagine(indagine_id)
+        if not indagine or _nascosta_alla_giocatrice(indagine):
+            return jsonify({"error": "non trovata"}), 404
+        cronologia, scoperti = _lavagna_corrente(indagine_id)
+        return jsonify(_lavagna_player(cronologia, scoperti))
+
+    return _polling_in_cache(("lavagna", indagine_id, vista_ristretta()), calcola)
 
 
 # Spostare le carte e tendere o tagliare i fili è il gioco della lavagna, e lo

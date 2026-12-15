@@ -259,5 +259,41 @@
         };
     }
 
-    window.IndaginiOrologio = { crea };
+    // Alba: il tempo della partita. Nessun oggetto in scena, solo la luce
+    // dello sfondo che sale dall'alba fredda al sole alto (--luce da 0 a 1 sul
+    // contenitore). Non dipende dalla scena: cambiando scena la luce resta.
+    // opzioni.suPasso(): chiamata a ogni tacca in più, se il server dice che
+    // suona la sirena.
+    function creaLuce(contenitore, opzioni) {
+        opzioni = opzioni || {};
+        let passi = null; // null: alba spenta
+
+        return {
+            aggiorna(stato) {
+                if (stato === undefined) return;
+                if (!stato) {
+                    contenitore.classList.remove("tempo-attivo");
+                    passi = null;
+                    return;
+                }
+                const nuoviPassi = Math.max(0, stato.passi | 0);
+                const luce = Math.min(1, Math.max(0, Number(stato.luce) || 0));
+                if (passi === null) {
+                    // Accesa ora (o pagina appena caricata): la luce è già
+                    // quella giusta, niente lunga alba da rivedere
+                    contenitore.classList.add("tempo-senza-transizione");
+                    contenitore.style.setProperty("--luce", luce);
+                    contenitore.classList.add("tempo-attivo");
+                    void contenitore.offsetWidth;
+                    contenitore.classList.remove("tempo-senza-transizione");
+                } else {
+                    contenitore.style.setProperty("--luce", luce);
+                    if (nuoviPassi > passi && stato.sirena && opzioni.suPasso) opzioni.suPasso();
+                }
+                passi = nuoviPassi;
+            },
+        };
+    }
+
+    window.IndaginiOrologio = { crea, creaLuce };
 })();

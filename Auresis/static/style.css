@@ -1776,12 +1776,14 @@ details[open] .filtri-section__toggle::before {
 .btn-inline-sipario span,
 .btn-inline-sipario,
 .btn-inline-esamina span,
-.btn-inline-esamina {
+.btn-inline-esamina,
+.btn-inline-tempo,
+.btn-inline-cue {
     position: relative;
     z-index: 1;
 }
 
-.btn-inline-indizio, .btn-inline-scena, .btn-inline-sipario, .btn-inline-esamina {
+.btn-inline-indizio, .btn-inline-scena, .btn-inline-sipario, .btn-inline-esamina, .btn-inline-tempo, .btn-inline-cue {
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -1831,7 +1833,9 @@ details[open] .filtri-section__toggle::before {
 }
 
 .btn-inline-sipario::after,
-.btn-inline-esamina::after {
+.btn-inline-esamina::after,
+.btn-inline-tempo::after,
+.btn-inline-cue::after {
     content: '🎭';
     order: -1;
     flex-shrink: 0;
@@ -1845,15 +1849,18 @@ details[open] .filtri-section__toggle::before {
 }
 
 .btn-inline-esamina::after { content: '📋'; }
+.btn-inline-tempo::after { content: '⏳'; }
+.btn-inline-tempo--reset::after { content: '↺'; }
+.btn-inline-cue::after { content: '⏭'; }
 
-.btn-inline-indizio:hover, .btn-inline-scena:hover, .btn-inline-sipario:hover, .btn-inline-esamina:hover {
+.btn-inline-indizio:hover, .btn-inline-scena:hover, .btn-inline-sipario:hover, .btn-inline-esamina:hover, .btn-inline-tempo:hover, .btn-inline-cue:hover {
     border-color: var(--gold);
     color: var(--bone-bright);
     transform: translateY(-2px);
     box-shadow: 0 4px 12px rgba(156, 122, 60, 0.08);
 }
 
-.btn-inline-indizio:hover::after, .btn-inline-scena:hover::after, .btn-inline-sipario:hover::after, .btn-inline-esamina:hover::after {
+.btn-inline-indizio:hover::after, .btn-inline-scena:hover::after, .btn-inline-sipario:hover::after, .btn-inline-esamina:hover::after, .btn-inline-tempo:hover::after, .btn-inline-cue:hover::after {
     color: var(--gold-bright);
     text-shadow: 0 0 8px rgba(201, 163, 92, 0.4);
 }
@@ -6274,13 +6281,18 @@ html.indagini-player-page.has-react-motion .main > * {
 .player--solo-gif .player-graph svg,
 .player--solo-gif .player-esplora,
 .player--solo-gif .lavagna,
-.player--solo-gif .orologio-scena {
+.player--solo-gif .orologio-scena,
+.player--solo-gif .graph-scene-luce,
+.player--solo-gif .graph-scene-sole {
     display: none !important;
 }
 html.player-solo-gif .sidebar,
+html.player-solo-gif .mobile-header,
 html.player-solo-gif .command-trigger {
     display: none !important;
 }
+/* Su schermi stretti lo spazio riservato alla barra mobile non serve più */
+html.player-solo-gif .shell { padding-top: 0 !important; }
 .player--solo-gif .player-graph { background: #000; cursor: default; }
 .graph-scene-bg.solo-gif {
     filter: none;
@@ -6682,4 +6694,161 @@ html.player-solo-gif .command-trigger {
 .sipario-black-overlay.attivo .sipario-black-overlay__mark {
     opacity: 1;
     transform: translateY(0);
+}
+
+/* ============================================================
+   Sezione: Versioni alternative di una scena (@varianti)
+   ============================================================ */
+
+.copione-varianti {
+    margin: 10px 0 22px 0;
+    border: 1px solid var(--ink-line);
+    border-left: 2px solid var(--gold);
+    background: var(--ink-raised);
+}
+
+.copione-varianti__titolo {
+    padding: 8px 14px 0 14px;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--bone-dim);
+}
+
+.copione-varianti__schede {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 14px 0 14px;
+    border-bottom: 1px solid var(--ink-line);
+}
+
+.copione-varianti__scheda {
+    background: transparent;
+    border: 1px solid var(--ink-line);
+    border-bottom: none;
+    color: var(--bone-dim);
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    padding: 6px 12px;
+    margin-bottom: -1px;
+    cursor: pointer;
+    transition: color 0.15s, border-color 0.15s;
+}
+
+.copione-varianti__scheda:hover {
+    color: var(--bone);
+    border-color: var(--gold);
+}
+
+.copione-varianti__scheda[aria-selected="true"] {
+    color: var(--gold-bright);
+    border-color: var(--gold);
+    background: var(--ink);
+    font-weight: 600;
+}
+
+.copione-varianti__pannello {
+    padding: 14px 16px 2px 16px;
+}
+
+.copione-varianti__pannello[hidden] {
+    display: none;
+}
+
+/* ============================================================
+   Sezione: Tempo manuale di una scena (@tempo, solo master)
+   ============================================================ */
+
+.copione-tempo__stato {
+    display: inline-block;
+    margin-left: 12px;
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    letter-spacing: 0.04em;
+    color: var(--bone-dim);
+    vertical-align: middle;
+}
+
+.copione-tempo__stato:empty { display: none; }
+.copione-tempo__stato.is-ritardo { color: var(--rust-bright); }
+
+.copione-varianti__scheda--suggerita {
+    border-style: dashed dashed none dashed;
+    border-color: var(--gold);
+}
+
+.copione-varianti__scheda--suggerita::after {
+    content: ' ⏳';
+    color: var(--gold);
+}
+
+/* ============================================================
+   Sezione: campi fuori da .form-field (sblocco, nuovo copione)
+   ============================================================ */
+
+.form-label {
+    display: block;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--bone-dim);
+    margin-bottom: 6px;
+}
+
+.form-input {
+    width: 100%;
+    background: var(--ink);
+    border: 1px solid var(--ink-line);
+    color: var(--bone);
+    padding: 10px 12px;
+    font-family: var(--font-body);
+    font-size: 0.92rem;
+    border-radius: 0;
+}
+
+.form-input:focus {
+    outline: 2px solid var(--gold);
+    outline-offset: 1px;
+    border-color: var(--gold);
+}
+
+/* ============================================================
+   Sezione: pagina d'errore
+   ============================================================ */
+
+.error-state {
+    max-width: 640px;
+    padding: 40px 28px 36px;
+}
+
+.error-state__code {
+    font-family: var(--font-display);
+    font-size: clamp(4rem, 14vw, 7rem);
+    line-height: 1;
+    color: var(--gold);
+    opacity: 0.35;
+    margin-bottom: 18px;
+}
+
+.error-state__actions {
+    justify-content: center;
+    flex-wrap: wrap;
+    margin-top: 24px;
+}
+
+/* ============================================================
+   Sezione: visibilità cambiata sul posto (senza ricaricare la lista)
+   ============================================================ */
+
+.completata-toggle[aria-busy="true"] {
+    opacity: 0.55;
+    cursor: progress;
+}
+
+.completata-toggle.is-errore {
+    border-color: var(--rust-bright);
+    color: var(--rust-bright);
 }
