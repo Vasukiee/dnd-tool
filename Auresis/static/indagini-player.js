@@ -38,14 +38,77 @@
         graphSceneBg.classList.toggle("solo-gif", soloGifAttiva);
     }
 
+    // Entrata nella scena "solo GIF", come nei giochi a 16 bit: taglio netto
+    // al nero, un attimo di buio e poi la GIF riemerge a 16 scatti di
+    // luminosità. Gli scatti li dà il JS e non un'animazione CSS: la regola
+    // html.motion-disabled (attiva di default) spegne tutte le animazioni,
+    // e questa fa parte della scena. La GIF si precarica durante il buio,
+    // così il fade non parte su un'immagine ancora a metà.
+    const FADE_PASSI = 16;
+    let fadeTimer = null;
+
+    function fermaFade16bit() {
+        clearTimeout(fadeTimer);
+        graphSceneBg.style.filter = "";
+    }
+
+    function fade16bit() {
+        const ridotto = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const buio = ridotto ? 200 : 700;
+        const passo = (ridotto ? 1300 : 2800) / FADE_PASSI;
+        let livello = 0;
+        graphSceneBg.style.filter = "brightness(0)";
+        const scatto = () => {
+            livello += 1;
+            if (livello >= FADE_PASSI) {
+                graphSceneBg.style.filter = "";
+                return;
+            }
+            graphSceneBg.style.filter = `brightness(${livello / FADE_PASSI})`;
+            fadeTimer = setTimeout(scatto, passo);
+        };
+        fadeTimer = setTimeout(scatto, buio + passo);
+    }
+
+    function entraSoloGif(rawUrl, targetUrl) {
+        currentBgImg = targetUrl;
+        clearTimeout(bgTimeout);
+        fermaFade16bit();
+        graphSceneBg.classList.add("taglio", "solo-gif");
+        graphSceneBg.classList.remove("attivo");
+        graphSceneOverlay.classList.remove("attivo");
+
+        let partito = false;
+        const parti = () => {
+            if (partito || currentBgImg !== targetUrl) return;
+            partito = true;
+            graphSceneBg.style.backgroundImage = targetUrl;
+            fade16bit();
+            graphSceneBg.classList.add("attivo");
+        };
+        const pre = new Image();
+        pre.onload = pre.onerror = parti;
+        pre.src = rawUrl;
+        // Rete lenta: dopo 2 s si parte comunque
+        bgTimeout = setTimeout(parti, 2000);
+    }
+
     function aggiornaSfondoScena(nuovaScena) {
         const img = SCENE_GIFS[String(nuovaScena)];
-        const targetUrl = img ? `url(${JSON.stringify(img)})` : `url(${JSON.stringify(window.INDAGINI_PLAYER_CONFIG.defaultBackgroundUrl)})`;
-        
+        const rawUrl = img || window.INDAGINI_PLAYER_CONFIG.defaultBackgroundUrl;
+        const targetUrl = `url(${JSON.stringify(rawUrl)})`;
+
+        if (soloGifAttiva && !graphSceneBg.classList.contains("solo-gif")) {
+            entraSoloGif(rawUrl, targetUrl);
+            return;
+        }
         if (targetUrl === currentBgImg) { applicaSoloGifSfondo(); return; }
         currentBgImg = targetUrl;
-        
+
         clearTimeout(bgTimeout);
+        // Uscita dal "solo GIF" (o cambio normale): torna la dissolvenza solita
+        fermaFade16bit();
+        graphSceneBg.classList.remove("taglio");
 
         if (graphSceneBg.classList.contains("attivo")) {
             // Svanisce a nero (durata 0.6s) prima di caricare la nuova
@@ -853,7 +916,7 @@
                 aggiornaSfondoScena(nuovaScena);
             } else {
                 // Segno "solo GIF" cambiato sulla scena in corso
-                applicaSoloGifSfondo();
+                aggiornaSfondoScena(nuovaScena);
             }
 
             // La lavagna si aggiorna a ogni giro: le sue modifiche non

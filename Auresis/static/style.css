@@ -6300,6 +6300,9 @@ html.player-solo-gif .shell { padding-top: 0 !important; }
     /* Pixel art: ingrandita a blocchi netti, senza sfocare */
     image-rendering: pixelated;
 }
+/* Entrata nella scena "solo GIF": taglio netto al nero, senza dissolvenza
+   in uscita. Il fade a scatti dopo il buio lo fa indagini-player.js. */
+.graph-scene-bg.taglio { transition: none; }
 .player-graph svg { display: block; width: 100%; height: 100%; position: relative; z-index: 2; }
 
 /* --- Layout dinamico della bacheca: i nodi scivolano quando ne arriva uno --- */
