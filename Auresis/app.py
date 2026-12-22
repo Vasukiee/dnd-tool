@@ -1656,11 +1656,18 @@ def audio_marcatori(traccia_id):
         flash("I marcatori funzionano solo con i brani caricati o i file audio, non con YouTube.")
         return redirect(url_for("audio_modifica", traccia_id=traccia_id))
     caricato = db.get_audio_caricato(traccia_id, con_dati=False)
+    try:
+        # Le proposte passano dalla stessa validazione del salvataggio: se non
+        # la superano, il pulsante non compare invece di fallire al clic.
+        proposte = _valida_marcatori(db.get_proposte_marcatori(traccia))
+    except ValueError:
+        proposte = []
     return render_template(
         "audio_marcatori.html",
         active="audio",
         traccia=traccia,
         marcatori=db.get_marcatori(traccia),
+        proposte=proposte,
         url_file=_url_file_audio(traccia, caricato["versione"] if caricato else None),
     )
 

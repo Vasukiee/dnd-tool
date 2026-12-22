@@ -165,6 +165,7 @@ ALTER TABLE tracce_audio ALTER COLUMN youtube_id DROP NOT NULL;
 ALTER TABLE tracce_audio ADD COLUMN IF NOT EXISTS tipo_sorgente TEXT NOT NULL DEFAULT 'youtube' CHECK (tipo_sorgente IN ('youtube', 'file'));
 ALTER TABLE tracce_audio ADD COLUMN IF NOT EXISTS file_path TEXT;
 ALTER TABLE tracce_audio ADD COLUMN IF NOT EXISTS marcatori TEXT; -- JSON: [{"nome", "tempo", "loop_da"}]
+ALTER TABLE tracce_audio ADD COLUMN IF NOT EXISTS marcatori_auto JSONB; -- proposte dell'analisi audio (analisi_audio/batch.py)
 
 -- FILE AUDIO CARICATI DALL'APP (byte separati da tracce_audio: le liste non li leggono)
 CREATE TABLE IF NOT EXISTS audio_caricati (

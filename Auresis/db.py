@@ -1331,6 +1331,25 @@ def get_marcatori(traccia):
     return sorted((m for m in marcatori if isinstance(m, dict)), key=lambda m: m.get("tempo", 0))
 
 
+def get_proposte_marcatori(traccia):
+    """Marcatori proposti dall'analisi audio (colonna marcatori_auto, scritta da
+    analisi_audio/batch.py): lista {nome, tempo, loop_da}, senza quelli scartati in
+    revisione. jsonb in Postgres (arriva già come dict), testo JSON in SQLite."""
+    dati = traccia.get("marcatori_auto")
+    if isinstance(dati, str):
+        try:
+            dati = json.loads(dati)
+        except ValueError:
+            return []
+    if not isinstance(dati, dict):
+        return []
+    return [
+        {"nome": c.get("nome"), "tempo": c.get("tempo"), "loop_da": c.get("loop_da")}
+        for c in dati.get("candidati") or []
+        if isinstance(c, dict) and c.get("stato") != "scartato"
+    ]
+
+
 def set_marcatori(traccia_id, marcatori):
     """Sostituisce i marcatori di una traccia (lista già validata dal chiamante)."""
     assicura_audio_caricati()

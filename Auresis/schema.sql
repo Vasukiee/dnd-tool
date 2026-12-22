@@ -157,6 +157,7 @@ CREATE TABLE IF NOT EXISTS tracce_audio (
                                             location_id INTEGER,                 -- opzionale: traccia legata a una location
                                             quest_id INTEGER,                    -- opzionale: traccia legata a una questline
                                             marcatori TEXT,                      -- JSON: [{"nome", "tempo", "loop_da"}] per il player del copione
+                                            marcatori_auto TEXT,                 -- JSON: proposte dell'analisi audio (analisi_audio/batch.py)
                                             FOREIGN KEY (location_id) REFERENCES locations(id),
     FOREIGN KEY (quest_id) REFERENCES quest(id)
     );

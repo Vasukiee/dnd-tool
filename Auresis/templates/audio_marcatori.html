@@ -30,6 +30,10 @@
     .marc-esito--errore { color: #d0574a; }
     .marc-esito--ok { color: var(--verdigris-bright); }
     .marc-caricamento { color: var(--bone-dim); }
+    .marc-proposte { display: flex; align-items: center; justify-content: space-between; gap: 16px;
+        padding: 12px 14px; border: 1px solid var(--ink-line); border-left: 3px solid var(--gold-bright);
+        color: var(--bone-dim); font-size: 0.9rem; line-height: 1.5; }
+    .marc-proposte .btn { flex-shrink: 0; }
 </style>
 {% endblock %}
 {% block content %}
@@ -49,6 +53,14 @@
         Se imposti anche <strong>loop da</strong>, il pezzo tra "loop da" e il marcatore si ripete finché non premi
         <em>Prosegui</em> o il pulsante <code>@cue</code>: il climax parte solo quando ci sei arrivato col parlato.
     </p>
+
+    {% if proposte %}
+    <div class="marc-proposte">
+        <span>L'analisi del brano ha proposto <strong>{{ proposte | length }}</strong> marcatori
+            ({{ proposte | map(attribute='nome') | join(', ') }}).</span>
+        <button type="button" class="btn" id="marc-proposte">✨ Imposta i marcatori proposti</button>
+    </div>
+    {% endif %}
 
     <p class="marc-caricamento" id="marc-caricamento">Caricamento del brano…</p>
 
@@ -251,6 +263,18 @@
         marcatori.push({ nome: nome, tempo: t, loop_da: null });
         selezionato = nome;
         ridisegnaTabella(); segnaModificato();
+    });
+
+    // Proposte dell'analisi audio: un clic le imposta e le salva; poi si ritoccano come sempre
+    var proposte = {{ proposte | tojson }};
+    var btnProposte = document.getElementById('marc-proposte');
+    if (btnProposte) btnProposte.addEventListener('click', function () {
+        if (marcatori.length && !confirm('Sostituire i ' + marcatori.length + ' marcatori attuali con i ' +
+                proposte.length + ' proposti?')) return;
+        marcatori = proposte.map(function (m) { return { nome: m.nome, tempo: m.tempo, loop_da: m.loop_da }; });
+        selezionato = null;
+        ridisegnaTabella(); segnaModificato();
+        document.getElementById('marc-salva').click();
     });
 
     document.getElementById('marc-salva').addEventListener('click', function () {
