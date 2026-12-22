@@ -179,11 +179,15 @@
     };
 
     // Il marcatore con loop che deve trattenere il brano adesso: il primo non
-    // ancora rilasciato che sta davanti alla posizione corrente.
+    // ancora rilasciato che sta davanti alla posizione corrente. Il loop già
+    // applicato resta finché non viene rilasciato: senza questa eccezione un
+    // aggiornamento caduto negli ultimi EPS secondi prima della fine del loop
+    // lo spegneva e il brano tirava dritto.
     Player.prototype._marcatoreLoop = function (pos) {
         for (var i = 0; i < this.marcatori.length; i++) {
             var m = this.marcatori[i];
-            if (m.loop_da != null && !m.rilasciato && m.tempo > pos + EPS) return m;
+            if (m.loop_da == null || m.rilasciato) continue;
+            if (m.tempo > pos + EPS || (this.loop && this.loop.marcatore === m)) return m;
         }
         return null;
     };

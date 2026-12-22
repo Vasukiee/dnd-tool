@@ -1,0 +1,60 @@
+# Soglie dell'analisi audio. Tempi in secondi, livelli in dB.
+versione = 1
+
+[audio]
+sr = 22050
+hop = 512              # ~23 ms per frame: basta per il decimo di secondo
+
+[energia]
+smussatura_s = 1.0       # curva lenta per climax e cali
+smussatura_fine_s = 0.1  # curva veloce per inizio/fine dei silenzi
+
+[climax]
+prominenza_db = 2.5      # quanto il picco deve emergere dai dintorni
+livello_min_pct = 85     # il picco deve stare fra i momenti più forti del brano (percentile)
+finestra_salita_s = 8.0  # la salita si misura su questa finestra prima del picco
+salita_min_db = 2.5      # guadagno minimo nella finestra per contare come climax
+colpo_max_s = 3.0        # salita più breve di così = "colpo", altrimenti "onda"
+distanza_min_s = 10.0    # due climax non più vicini di così
+snap_s = 2.0             # il tempo si aggancia all'attacco più forte in [picco-snap, picco+0.5]
+
+[silenzio]
+profondita_min_db = 25.0 # silenzio = almeno così sotto il p95 del brano ...
+sotto_quieti_db = 12.0   # ... e almeno così sotto i passaggi quieti (p10), per non scambiare un piano per silenzio
+durata_min_s = 0.5       # ... per almeno questo tempo
+dissolvenza_max_s = 4.0  # discesa più breve: il Silenzio parte dall'inizio della discesa;
+                         # più lunga: Silenzio dove diventa muto + "Dissolvenza" all'inizio
+tolleranza_discesa_db = 1.5
+calo_db = 12.0           # calo brusco: perdita di almeno calo_db ...
+calo_finestra_s = 2.0    # ... in questo tempo
+calo_tenuta_s = 3.0      # il livello deve restare basso almeno così dopo il calo
+rientro_db = 6.0         # dopo un calo, rientro quando si torna a (livello prima - rientro_db)
+rientro_max_s = 60.0
+ignora_bordi_s = 2.0     # niente silenzi a inizio/fine brano
+
+[sezioni]
+blocco_s = 0.1           # risoluzione della matrice di self-similarity
+smussatura_s = 2.0       # media delle feature prima della self-similarity
+kernel_s = 12.0          # mezza larghezza del kernel a scacchiera
+soglia_z = 2.0           # picco di novità sopra media + soglia_z * dev. std
+distanza_min_s = 8.0
+snap_s = 0.5             # aggancio all'attacco più vicino
+
+[percussioni]
+smussatura_s = 2.0
+finestra_s = 4.0         # confronto media dopo / media prima
+salto_db = 2.5           # aumento minimo dell'energia percussiva
+distanza_min_s = 8.0
+rifinitura_s = 2.5       # il punto esatto si cerca in ±rifinitura_s con finestre di 1 s
+
+[loop]
+cv_max = 0.06            # tempo stabile se la variazione degli intervalli fra beat è sotto questo
+battute = 4              # beat per battuta
+durata_min_s = 4.0
+durata_max_s = 16.0
+
+[unione]
+distanza_s = 1.5         # candidati più vicini di così: resta quello più importante
+
+[valutazione]
+tolleranza_s = 1.5
