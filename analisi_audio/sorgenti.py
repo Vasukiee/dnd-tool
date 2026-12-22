@@ -50,9 +50,18 @@ def marcatori_esistenti(traccia):
     return [x for x in m if isinstance(x, dict)]
 
 
+def file_youtube(traccia):
+    """Audio in cache di una traccia YouTube. Nel nome c'è anche il video: se la traccia
+    cambia link, l'audio vecchio non viene scambiato per quello nuovo."""
+    return CACHE / f"yt_{traccia['id']}_{traccia['youtube_id']}.m4a"
+
+
 def percorso_audio(traccia, sr=22050):
     """WAV mono in cache, decodificato con ffmpeg (librosa non legge tutti i formati)."""
-    wav = CACHE / f"{traccia['tipo_sorgente']}_{traccia['id']}_{sr}.wav"
+    if traccia["tipo_sorgente"] == "youtube":
+        wav = file_youtube(traccia).with_suffix(f".{sr}.wav")
+    else:
+        wav = CACHE / f"file_{traccia['id']}_{sr}.wav"
     if not wav.exists():
         src = _sorgente(traccia)
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-ac", "1",
@@ -65,7 +74,7 @@ def _sorgente(traccia):
     CACHE.mkdir(exist_ok=True)
     tid = traccia["id"]
     if traccia["tipo_sorgente"] == "youtube":
-        dest = CACHE / f"yt_{tid}.m4a"
+        dest = file_youtube(traccia)
         if not dest.exists():
             subprocess.run(
                 ["yt-dlp", "-q", "--no-warnings", "-f", "bestaudio[ext=m4a]/bestaudio",

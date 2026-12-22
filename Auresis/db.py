@@ -1343,9 +1343,12 @@ def get_proposte_marcatori(traccia):
             return []
     if not isinstance(dati, dict):
         return []
+    candidati = dati.get("candidati")
+    if not isinstance(candidati, list):
+        return []
     return [
         {"nome": c.get("nome"), "tempo": c.get("tempo"), "loop_da": c.get("loop_da")}
-        for c in dati.get("candidati") or []
+        for c in candidati
         if isinstance(c, dict) and c.get("stato") != "scartato"
     ]
 

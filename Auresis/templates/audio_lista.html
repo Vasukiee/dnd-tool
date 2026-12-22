@@ -167,10 +167,8 @@
             {% endif %}
             <div class="card__footer">
                 <a href="{{ url_for('audio_modifica', traccia_id=t.id) }}" class="btn btn--ghost" style="font-size:0.7rem; padding:6px 12px;">Modifica</a>
-                {% if t.tipo_sorgente == 'file' %}
                 <a href="{{ url_for('audio_marcatori', traccia_id=t.id) }}" class="btn btn--ghost" style="font-size:0.7rem; padding:6px 12px;"
                    title="Segna i punti del brano da agganciare al copione con @cue">Marcatori{% if t.n_marcatori %} ({{ t.n_marcatori }}){% endif %}</a>
-                {% endif %}
                 <form method="post" action="{{ url_for('audio_elimina', traccia_id=t.id) }}"
                       onsubmit="return confirm('Eliminare questa traccia?');">
                     <button type="submit" class="btn btn--danger" style="font-size:0.7rem; padding:6px 12px;">Elimina</button>

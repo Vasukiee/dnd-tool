@@ -1422,6 +1422,8 @@ def _sorgente_file_da_form(traccia=None):
 @app.errorhandler(413)
 def _richiesta_troppo_grande(_errore):
     """Upload oltre MAX_CONTENT_LENGTH: messaggio leggibile invece della pagina 413."""
+    if _vuole_json():
+        return jsonify({"ok": False, "errore": "File troppo grande."}), 413
     if request.path.startswith("/audio/"):
         mb = app.config["MAX_CONTENT_LENGTH"] // (1024 * 1024)
         flash(f"File troppo grande (massimo {mb} MB). Prova un MP3 o un OGG.")
@@ -1548,6 +1550,12 @@ def audio_modifica(traccia_id):
             # La traccia non usa più il file caricato: si libera spazio nel DB.
             db.elimina_audio_caricato(traccia_id)
         _salva_tag_da_form(traccia_id, request.form.get("tag", ""))
+        brano_cambiato = (tipo_sorgente != traccia.get("tipo_sorgente") or caricato
+                          or any((campi[c] or "") != (traccia.get(c) or "") for c in ("youtube_id", "file_path")))
+        if brano_cambiato and db.get_marcatori(traccia):
+            # Non si cancellano da soli: possono essere stati messi a mano
+            flash("Il brano è cambiato ma i marcatori sono ancora quelli di prima: controllali dall'editor.")
+            return redirect(url_for("audio_marcatori", traccia_id=traccia_id))
         return redirect(url_for("audio_lista"))
 
     tag_disponibili = db.get_tutti_tag_audio()
@@ -1616,7 +1624,8 @@ def _valida_marcatori(grezzi):
     for m in grezzi:
         if not isinstance(m, dict):
             raise ValueError("Marcatore non valido.")
-        nome = str(m.get("nome") or "").strip()[:60]
+        # encode/decode: toglie i surrogati Unicode isolati, che il DB rifiuterebbe
+        nome = str(m.get("nome") or "").encode("utf-8", "ignore").decode("utf-8").strip()[:60]
         if not nome:
             raise ValueError("Ogni marcatore ha bisogno di un nome.")
         if nome.lower() in nomi:
@@ -1626,7 +1635,7 @@ def _valida_marcatori(grezzi):
             tempo = round(float(m.get("tempo")), 3)
             loop_da = m.get("loop_da")
             loop_da = None if loop_da in (None, "") else round(float(loop_da), 3)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise ValueError(f"Tempi non validi per '{nome}'.")
         if not (0 <= tempo <= 6 * 3600):
             raise ValueError(f"Tempo fuori dal brano per '{nome}'.")
@@ -1652,10 +1661,10 @@ def audio_marcatori(traccia_id):
             return jsonify({"errore": str(e)}), 400
         db.set_marcatori(traccia_id, marcatori)
         return jsonify({"marcatori": marcatori})
-    if traccia.get("tipo_sorgente") != "file":
-        flash("I marcatori funzionano solo con i brani caricati o i file audio, non con YouTube.")
-        return redirect(url_for("audio_modifica", traccia_id=traccia_id))
-    caricato = db.get_audio_caricato(traccia_id, con_dati=False)
+    url_file = ""
+    if traccia.get("tipo_sorgente") == "file":
+        caricato = db.get_audio_caricato(traccia_id, con_dati=False)
+        url_file = _url_file_audio(traccia, caricato["versione"] if caricato else None)
     try:
         # Le proposte passano dalla stessa validazione del salvataggio: se non
         # la superano, il pulsante non compare invece di fallire al clic.
@@ -1668,8 +1677,58 @@ def audio_marcatori(traccia_id):
         traccia=traccia,
         marcatori=db.get_marcatori(traccia),
         proposte=proposte,
-        url_file=_url_file_audio(traccia, caricato["versione"] if caricato else None),
+        youtube=traccia.get("tipo_sorgente") == "youtube",
+        url_file=url_file,
     )
+
+
+_MAX_FILE_MARCATORI = 1024 * 1024
+
+
+def _marcatori_da_file(contenuto, traccia):
+    """Marcatori da un file prodotto in locale (analisi_audio/esporta.py), già
+    validati. Accetta anche il JSON di batch.py e una semplice lista di marcatori.
+    ValueError con un messaggio leggibile se il file non va bene per la traccia."""
+    if len(contenuto) > _MAX_FILE_MARCATORI:
+        raise ValueError("File troppo grande per essere un file di marcatori.")
+    try:
+        dati = json.loads(contenuto.decode("utf-8-sig"))
+    except (ValueError, RecursionError):
+        raise ValueError("Il file non è un JSON di marcatori valido.")
+    if isinstance(dati, dict):
+        video = dati.get("youtube_id")
+        if video and video != traccia.get("youtube_id"):
+            raise ValueError(f"Il file è di un altro video ({dati.get('traccia') or video}): i tempi non tornerebbero.")
+        lista = dati.get("marcatori")
+        if lista is None:
+            lista = db.get_proposte_marcatori({"marcatori_auto": dati})
+    else:
+        lista = dati
+    marcatori = _valida_marcatori(lista)
+    if not marcatori:
+        raise ValueError("Il file non contiene marcatori.")
+    return marcatori
+
+
+@app.route("/audio/<int:traccia_id>/marcatori/importa", methods=["POST"])
+@solo_master
+def audio_marcatori_importa(traccia_id):
+    """Sostituisce i marcatori di una traccia YouTube con quelli di un file: il video
+    si analizza in locale, sul server arrivano solo nomi e tempi."""
+    traccia = db.get_traccia_audio(traccia_id)
+    if not traccia:
+        return jsonify({"errore": "Traccia non trovata."}), 404
+    if traccia.get("tipo_sorgente") != "youtube":
+        return jsonify({"errore": "L'importazione da file è per le tracce YouTube."}), 400
+    file = request.files.get("file")
+    if not file:
+        return jsonify({"errore": "Nessun file ricevuto."}), 400
+    try:
+        marcatori = _marcatori_da_file(file.read(_MAX_FILE_MARCATORI + 1), traccia)
+    except ValueError as e:
+        return jsonify({"errore": str(e)}), 400
+    db.set_marcatori(traccia_id, marcatori)
+    return jsonify({"marcatori": marcatori})
 
 
 @app.route("/audio/tag")

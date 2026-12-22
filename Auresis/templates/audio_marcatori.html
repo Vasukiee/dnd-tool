@@ -9,6 +9,9 @@
         --onda: #5b5446; --onda-play: var(--gold-bright); --marcatore: #d0574a;
         --zona-loop: rgba(201, 163, 92, 0.18); --testina: var(--bone);
     }
+    .marc-onda--piatta { height: 60px; }
+    .marc-video { max-width: 480px; min-height: 270px; }
+    .marc-video iframe { display: block; border: 0; border-radius: 6px; }
     .marc-trasporto { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
     .marc-tempo { font-family: var(--font-mono); font-size: 1.1rem; color: var(--bone); min-width: 150px; }
     .marc-stato { font-family: var(--font-mono); font-size: 0.85rem; color: var(--bone-dim); }
@@ -45,6 +48,9 @@
 
 <div class="marc-editor" id="marc-editor"
      data-url="{{ url_file }}"
+     data-youtube="{{ (traccia.youtube_id or '') if youtube }}"
+     data-inizio="{{ traccia.timestamp_inizio or 0 }}"
+     data-importa="{{ url_for('audio_marcatori_importa', traccia_id=traccia.id) }}"
      data-salva="{{ url_for('audio_marcatori', traccia_id=traccia.id) }}">
 
     <p class="marc-aiuto">
@@ -52,7 +58,17 @@
         <code>@cue: nome</code> sulla riga in cui deve arrivare, e il timer del player ti mostra quanto manca.<br>
         Se imposti anche <strong>loop da</strong>, il pezzo tra "loop da" e il marcatore si ripete finché non premi
         <em>Prosegui</em> o il pulsante <code>@cue</code>: il climax parte solo quando ci sei arrivato col parlato.
+        {% if youtube %}<br>Con i video di YouTube il loop riporta indietro il video, quindi si può sentire un piccolo stacco.{% endif %}
     </p>
+
+    {% if youtube %}
+    <div class="marc-proposte">
+        <span>Hai analizzato il video sul tuo computer? Carica qui il file dei marcatori (<code>.json</code>):
+            vengono impostati e salvati subito.</span>
+        <button type="button" class="btn" id="marc-importa">Carica file marcatori</button>
+        <input type="file" id="marc-file" accept=".json,application/json" hidden aria-label="File dei marcatori">
+    </div>
+    {% endif %}
 
     {% if proposte %}
     <div class="marc-proposte">
@@ -64,7 +80,9 @@
 
     <p class="marc-caricamento" id="marc-caricamento">Caricamento del brano…</p>
 
-    <canvas class="marc-onda" id="marc-onda" hidden title="Clicca per spostarti nel brano"></canvas>
+    {% if youtube %}<div class="marc-video" id="marc-video"></div>{% endif %}
+
+    <canvas class="marc-onda{{ ' marc-onda--piatta' if youtube }}" id="marc-onda" hidden title="Clicca per spostarti nel brano"></canvas>
 
     <div class="marc-trasporto" id="marc-trasporto" hidden>
         <button type="button" class="btn" id="marc-play">▶ Play</button>
@@ -95,6 +113,7 @@
 </div>
 
 <script src="{{ url_for('static', filename='musica-player.js') }}"></script>
+{% if youtube %}<script src="{{ url_for('static', filename='musica-youtube.js') }}"></script>{% endif %}
 <script>
 (function () {
     'use strict';
@@ -129,6 +148,10 @@
         b.type = 'button'; b.className = 'btn btn--ghost marc-btn'; b.textContent = testo; b.title = titolo;
         b.addEventListener('click', fn);
         return b;
+    }
+    // Azioni che muovono o leggono il brano: inutili finché non è caricato
+    function conBrano(fn) {
+        return function () { if (player) fn(); else mostraErrore('Il brano non è ancora pronto.'); };
     }
     function campoTempo(m, chiave, facoltativo) {
         var inp = document.createElement('input');
@@ -167,27 +190,27 @@
 
             var wrapT = document.createElement('div'); wrapT.className = 'marc-cella-tempo';
             wrapT.append(campoTempo(m, 'tempo', false),
-                bottone('⟵ qui', 'Sposta il marcatore alla posizione attuale', function () {
+                bottone('⟵ qui', 'Sposta il marcatore alla posizione attuale', conBrano(function () {
                     m.tempo = Math.round(player.posizione() * 1000) / 1000;
                     if (m.loop_da != null && m.loop_da >= m.tempo - 0.1) m.loop_da = null;
                     ridisegnaTabella(); segnaModificato();
-                }),
-                bottone('▶ −5s', 'Ascolta dai 5 secondi prima del marcatore', function () {
+                })),
+                bottone('▶ −5s', 'Ascolta dai 5 secondi prima del marcatore', conBrano(function () {
                     player.vaiA(Math.max(0, m.tempo - 5)); player.play(); aggiornaPlay();
-                }));
+                })));
             tr.appendChild(cella([wrapT]));
 
             var wrapL = document.createElement('div'); wrapL.className = 'marc-cella-tempo';
             wrapL.append(campoTempo(m, 'loop_da', true),
-                bottone('⟵ qui', 'Il loop d\'attesa inizia dalla posizione attuale', function () {
+                bottone('⟵ qui', 'Il loop d\'attesa inizia dalla posizione attuale', conBrano(function () {
                     var t = Math.round(player.posizione() * 1000) / 1000;
                     if (t >= m.tempo - 0.1) { mostraErrore('Il loop deve iniziare prima del marcatore.'); return; }
                     m.loop_da = t; ridisegnaTabella(); segnaModificato();
-                }),
-                bottone('⟳ Prova', 'Ascolta il loop d\'attesa: premi Prosegui per farlo andare avanti', function () {
+                })),
+                bottone('⟳ Prova', 'Ascolta il loop d\'attesa: premi Prosegui per farlo andare avanti', conBrano(function () {
                     if (m.loop_da == null) { mostraErrore('Imposta prima "loop da".'); return; }
                     player.vaiA(Math.max(0, m.loop_da - 2)); player.play(); aggiornaPlay();
-                }));
+                })));
             tr.appendChild(cella([wrapL]));
 
             tr.appendChild(cella([bottone('✕', 'Elimina marcatore', function () {
@@ -204,7 +227,8 @@
     }
 
     function aggiornaPlay() {
-        btnPlay.textContent = player && player.inPlay ? '❚❚ Pausa' : '▶ Play';
+        var testo = player && player.inPlay ? '❚❚ Pausa' : '▶ Play';
+        if (btnPlay.textContent !== testo) btnPlay.textContent = testo;
     }
 
     function frame() {
@@ -216,6 +240,8 @@
             else if (st.prossimo) testo = '<strong>' + escape(st.prossimo.nome) + '</strong> tra ' + MP.formatta(st.tra);
             statoEl.innerHTML = testo;
             btnProsegui.disabled = !st.loop;
+            aggiornaPlay(); // un video si può fermare anche dai suoi comandi
+            if (youtube) vol.value = player.getVolume();
             MP.disegna(canvas, player, onda, { etichette: true, selezionato: selezionato });
         }
         requestAnimationFrame(frame);
@@ -227,19 +253,40 @@
         });
     }
 
-    MP.carica(editor.dataset.url).then(function (buffer) {
-        player = new MP.Player({ buffer: buffer, marcatori: marcatori, volume: parseFloat(vol.value), loopFinale: false,
-            onFine: aggiornaPlay });
-        onda = MP.picchi(buffer, 1200);
+    var youtube = !!editor.dataset.youtube;
+    var caricamento = document.getElementById('marc-caricamento');
+
+    function erroreBrano(err) {
+        caricamento.hidden = false;
+        caricamento.textContent = 'Impossibile caricare il brano: ' + err.message;
+    }
+
+    function creaPlayer() {
+        if (youtube) {
+            onda = MP.ondaPiatta();
+            return MP.creaYouTube(document.getElementById('marc-video'), {
+                videoId: editor.dataset.youtube, inizio: editor.dataset.inizio, altezza: 270, marcatori: marcatori,
+                volume: parseFloat(vol.value), loopFinale: false, onFine: aggiornaPlay, onErrore: erroreBrano,
+            });
+        }
+        return MP.carica(editor.dataset.url).then(function (buffer) {
+            onda = MP.picchi(buffer, 1200);
+            return new MP.Player({ buffer: buffer, marcatori: marcatori, volume: parseFloat(vol.value),
+                loopFinale: false, onFine: aggiornaPlay });
+        });
+    }
+
+    creaPlayer().then(function (pronto) {
+        player = pronto;
+        // Nel frattempo può essere arrivato un file di marcatori
+        player.impostaMarcatori(marcatori);
         document.getElementById('marc-caricamento').hidden = true;
         canvas.hidden = false;
         document.getElementById('marc-trasporto').hidden = false;
         document.getElementById('marc-tabella').hidden = false;
         ridisegnaTabella();
         requestAnimationFrame(frame);
-    }, function (err) {
-        document.getElementById('marc-caricamento').textContent = 'Impossibile caricare il brano: ' + err.message;
-    });
+    }, erroreBrano);
 
     btnPlay.addEventListener('click', function () { player.alterna(); aggiornaPlay(); });
     btnProsegui.addEventListener('click', function () { player.prosegui(); });
@@ -252,7 +299,8 @@
 
     document.addEventListener('keydown', function (e) {
         if (e.code !== 'Space' || /INPUT|TEXTAREA|SELECT|BUTTON/.test(document.activeElement.tagName)) return;
-        e.preventDefault(); player.alterna(); aggiornaPlay();
+        e.preventDefault();
+        if (player) { player.alterna(); aggiornaPlay(); }
     });
 
     document.getElementById('marc-aggiungi').addEventListener('click', function () {
@@ -277,23 +325,48 @@
         document.getElementById('marc-salva').click();
     });
 
-    document.getElementById('marc-salva').addEventListener('click', function () {
-        fetch(editor.dataset.salva, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-            body: JSON.stringify({ marcatori: marcatori }),
-        }).then(function (r) {
+    // Manda i marcatori al server e mostra quelli che ha salvato davvero
+    function invia(url, richiesta, messaggio) {
+        fetch(url, Object.assign({ method: 'POST' }, richiesta)).then(function (r) {
             return r.json().then(function (dati) { return { ok: r.ok, dati: dati }; });
         }).then(function (res) {
             if (!res.ok) { mostraErrore(res.dati.errore || 'Salvataggio non riuscito.'); return; }
             marcatori = res.dati.marcatori;
             if (player) player.impostaMarcatori(marcatori);
             ridisegnaTabella();
+            document.getElementById('marc-tabella').hidden = false; // anche se il video non è partito
             modificato = false;
-            esito.textContent = 'Marcatori salvati ✓';
+            esito.textContent = messaggio(marcatori);
             esito.className = 'marc-esito marc-esito--ok';
         }).catch(function () { mostraErrore('Salvataggio non riuscito (connessione?).'); });
+    }
+
+    document.getElementById('marc-salva').addEventListener('click', function () {
+        invia(editor.dataset.salva, {
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({ marcatori: marcatori }),
+        }, function () { return 'Marcatori salvati ✓'; });
     });
+
+    // Tracce YouTube: file prodotto in locale da analisi_audio/esporta.py
+    var campoFile = document.getElementById('marc-file');
+    if (campoFile) {
+        document.getElementById('marc-importa').addEventListener('click', function () { campoFile.click(); });
+        campoFile.addEventListener('change', function () {
+            var file = campoFile.files[0];
+            if (!file) return;
+            var dati = new FormData();
+            dati.append('file', file);
+            campoFile.value = ''; // così si può ricaricare lo stesso file dopo averlo corretto
+            if (marcatori.length && !confirm('Sostituire i ' + marcatori.length + ' marcatori attuali con quelli di «' +
+                    file.name + '»?')) return;
+            invia(editor.dataset.importa, { headers: { 'Accept': 'application/json' }, body: dati }, function (lista) {
+                var loop = lista.filter(function (m) { return m.loop_da != null; }).length;
+                return lista.length + ' marcatori importati e salvati ✓' +
+                    (loop ? ' (' + loop + ' con loop d\'attesa)' : '');
+            });
+        });
+    }
 })();
 </script>
 

@@ -36,7 +36,8 @@ def salva_png(risultato, titolo, percorso, verita=None):
     ax2.legend(loc="upper right", fontsize=7)
     ax2.set_xlabel("secondi dall'inizio del file")
     passo = 10 if risultato["durata"] < 400 else 30
-    ax2.set_xticks(range(0, int(risultato["durata"]) + 1, passo))
+    inizio = int(cv["t"][0])  # > 0 se di un video lungo si è analizzato solo un tratto
+    ax2.set_xticks(range(inizio, inizio + int(risultato["durata"]) + 1, passo))
     ax.grid(alpha=0.2)
     ax2.grid(alpha=0.2)
     fig.tight_layout()

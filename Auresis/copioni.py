@@ -148,7 +148,7 @@ _ALIGN_MAP = {
 }
 
 
-def _processa_audio_tags(testo_md):
+def _processa_audio_tags(testo_md, per_master=True):
     """Cerca tag testuali tipo @audio: Nome Traccia e li sostituisce
     con pulsanti interattivi. Pesca i dati interrogando il db audio."""
     pattern = re.compile(r"@audio:\s*([^\n]+)")
@@ -169,15 +169,15 @@ def _processa_audio_tags(testo_md):
             path = escape(traccia.get('file_path', '') or '')
             yt_id = escape(traccia.get('youtube_id', '') or '')
             start_time = traccia.get('timestamp_inizio', 0) or 0
-            extra = ''
+            # I marcatori servono a @cue e al timer, sia per i file sia per YouTube. I nomi
+            # possono anticipare la trama: nel copione pubblico non devono uscire.
+            marcatori = json.dumps(db.get_marcatori(traccia) if per_master else [], ensure_ascii=False)
+            extra = f'data-audio-marcatori="{escape(marcatori)}" '
             if traccia['tipo_sorgente'] == 'file':
-                # Player della colonna sonora: il file arriva da /audio/<id>/file
-                # (con ?v= per la cache) e porta con sé i marcatori per @cue e timer.
+                # Il file arriva da /audio/<id>/file (con ?v= per la cache)
                 versione = versioni.get(traccia_id) or traccia.get('file_path') or ''
                 src = f"/audio/{traccia_id}/file?v={quote(str(versione))}"
-                marcatori = json.dumps(db.get_marcatori(traccia), ensure_ascii=False)
-                extra = (f'data-audio-src="{escape(src)}" '
-                         f'data-audio-marcatori="{escape(marcatori)}" ')
+                extra += f'data-audio-src="{escape(src)}" '
 
             return (f'<span class="audio-recommendation-wrapper">'
                     f'<span class="audio-recommendation-label">Musica consigliata:</span> '
@@ -471,7 +471,7 @@ def _preprocessa(testo_md, per_master=True):
     testo = _processa_tempo_tags(testo_md, per_master)
     testo = _processa_immagini(testo)
     testo = _proteggi_blocchi_master_e_personaggi(testo)
-    testo = _processa_audio_tags(testo)
+    testo = _processa_audio_tags(testo, per_master)
     testo = _processa_cue_tags(testo)
     testo = _processa_indizi_tags(testo)
     testo = _processa_scene_tags(testo)

@@ -182,13 +182,14 @@ def trova_sezioni(y, f, cfg):
                    chroma[:, :n]])
     X = uniform_filter1d(X, size=max(1, int(c["smussatura_s"] / c["blocco_s"])), axis=1)
     X = X / (np.linalg.norm(X, axis=0, keepdims=True) + 1e-9)
-    S = X.T @ X
     L = int(c["kernel_s"] / c["blocco_s"])
     g = np.exp(-0.5 * (np.linspace(-2, 2, 2 * L)) ** 2)
-    segno = np.concatenate([-np.ones(L), np.ones(L)])
-    K = np.outer(g * segno, g * segno)
-    Sp = np.pad(S, L, mode="edge")
-    nov = np.array([np.sum(K * Sp[i:i + 2 * L, i:i + 2 * L]) for i in range(n)])
+    v = g * np.concatenate([-np.ones(L), np.ones(L)])
+    # Il kernel a scacchiera è v·vᵀ, quindi la novità sulla self-similarity XᵀX vale
+    # |X_finestra · v|²: stesso risultato senza costruire la matrice n×n, che per un
+    # video di un'ora occuperebbe una decina di GB.
+    Xp = np.pad(X, ((0, 0), (L, L)), mode="edge")
+    nov = sum(np.correlate(riga, v, mode="valid")[:n] ** 2 for riga in Xp)
     nov = np.maximum(nov, 0)
     tb = np.arange(n) * c["blocco_s"]
     soglia = nov.mean() + c["soglia_z"] * nov.std()

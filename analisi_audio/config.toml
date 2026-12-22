@@ -58,3 +58,6 @@ distanza_s = 1.5         # candidati più vicini di così: resta quello più imp
 
 [valutazione]
 tolleranza_s = 1.5
+
+[youtube]
+max_minuti = 15          # video più lunghi: si analizza solo questo tratto a partire da timestamp_inizio

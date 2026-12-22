@@ -346,7 +346,7 @@
         opzioni = opzioni || {};
         var dpr = window.devicePixelRatio || 1;
         var w = canvas.clientWidth, h = canvas.clientHeight;
-        if (!w || !h) return;
+        if (!w || !h || !player.durata) return;
         if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
             canvas.width = Math.round(w * dpr);
             canvas.height = Math.round(h * dpr);

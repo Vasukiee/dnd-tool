@@ -270,6 +270,13 @@
     /* Colonna sonora con marcatori (static/musica-player.js) */
     .mus { display: flex; flex-direction: column; gap: 10px; font-size: 0.8rem; color: var(--bone); }
     .mus-caricamento { color: var(--bone-dim); font-style: italic; }
+    .mus-corpo { display: flex; flex-direction: column; gap: 10px; }
+    .mus-video { min-height: 200px; }
+    .mus-video iframe { display: block; border: 0; }
+    .mus-errore { color: #d0574a; }
+    .mus--youtube .mus-onda { height: 30px; }
+    .mus-percento { min-width: 4ch; text-align: right; }
+    .mus-timer[hidden], .mus-prosegui[hidden] { display: none; }
     .mus-riga { display: flex; align-items: center; gap: 8px; }
     .mus-play {
         width: 32px; height: 32px; flex: none; border-radius: 50%; cursor: pointer;
@@ -1052,6 +1059,7 @@
 </script>
 
 <script src="{{ url_for('static', filename='musica-player.js') }}"></script>
+<script src="{{ url_for('static', filename='musica-youtube.js') }}"></script>
 
 {% if heading_list %}
 
@@ -1276,39 +1284,30 @@
 
         const VOLUME_MUSICA = 0.3; // Volume iniziale delle musiche consigliate (30%)
 
-        // Carica una sola volta la IFrame API di YouTube ed esegue cb quando è pronta
-        let ytApiCallbacks = null;
-        function caricaYouTubeApi(cb) {
-            if (window.YT && window.YT.Player) { cb(); return; }
-            if (ytApiCallbacks) { ytApiCallbacks.push(cb); return; }
-            ytApiCallbacks = [cb];
-            const precedente = window.onYouTubeIframeAPIReady;
-            window.onYouTubeIframeAPIReady = () => {
-                if (typeof precedente === 'function') precedente();
-                ytApiCallbacks.forEach(fn => fn());
-                ytApiCallbacks = [];
-            };
-            const script = document.createElement('script');
-            script.src = 'https://www.youtube.com/iframe_api';
-            document.head.appendChild(script);
-        }
-
         // ── Dissolvenza incrociata tra musiche ──────────────────────────
         // Ogni player musicale espone la stessa interfaccia (volume 0–1) sia per
         // i file audio sia per YouTube, così la dissolvenza tratta i due casi allo stesso modo.
         const DURATA_DISSOLVENZA = 2500; // ms
 
-        function sfuma(musica, da, a, fine) {
+        // Ferma la dissolvenza in corso; restituisce true se ce n'era una
+        function fermaSfumatura(musica) {
+            if (!musica || !musica.timerSfumatura) return false;
             clearInterval(musica.timerSfumatura);
+            musica.timerSfumatura = null;
+            return true;
+        }
+
+        function sfuma(musica, da, a, fine) {
+            fermaSfumatura(musica);
             const passi = Math.round(DURATA_DISSOLVENZA / 50);
             let passo = 0;
             musica.timerSfumatura = setInterval(() => {
                 // Player chiuso nel frattempo (× o soundboard): si ferma tutto
-                if (!musica.el.isConnected) { clearInterval(musica.timerSfumatura); return; }
+                if (!musica.el.isConnected) { fermaSfumatura(musica); return; }
                 passo++;
                 musica.setVolume(da + (a - da) * passo / passi);
                 if (passo >= passi) {
-                    clearInterval(musica.timerSfumatura);
+                    fermaSfumatura(musica);
                     if (fine) fine();
                 }
             }, 50);
@@ -1345,8 +1344,9 @@
             }
         }
 
-        // ── Colonna sonora (brani file): Web Audio con marcatori, timer e loop d'attesa ──
-        // Vedi static/musica-player.js. Il widget mostra quanto manca al prossimo
+        // ── Colonna sonora con marcatori, timer e loop d'attesa ──
+        // I brani file suonano con Web Audio (static/musica-player.js), quelli YouTube
+        // nel loro video (static/musica-youtube.js), con lo stesso widget. Il widget mostra quanto manca al prossimo
         // marcatore; se il brano arriva a un marcatore con "loop da" prima di te,
         // ripete quel pezzo finché non premi Prosegui (o il pulsante @cue nel testo).
         const MP = window.MusicaPlayer;
@@ -1390,13 +1390,58 @@
             });
         }
 
-        function costruisciWidgetMusica(el, player, onda) {
-            el.innerHTML = `
+        // Il video resta nel primo figlio di `el` e non va più toccato: spostarlo o
+        // riscriverlo lo ricaricherebbe. I comandi stanno sotto, in .mus-corpo.
+        function avviaColonnaYouTube(videoId, inizio, marcatori, conDissolvenza) {
+            const el = document.createElement('div');
+            el.className = 'mus mus--youtube';
+            el.innerHTML = '<div class="mus-video"></div><div class="mus-corpo"><div class="mus-caricamento">Caricamento video…</div></div>';
+            audioWidgetContent.appendChild(el);
+            colonnaAttiva = null;
+            const corpo = el.querySelector('.mus-corpo');
+            const errore = (err) => {
+                if (!el.isConnected) return;
+                let avviso = el.querySelector('.mus-errore');
+                if (!avviso) {
+                    avviso = document.createElement('div');
+                    avviso.className = 'mus-caricamento mus-errore';
+                    corpo.prepend(avviso);
+                }
+                avviso.textContent = 'Il video non parte: ' + err.message + '.';
+                const attesa = el.querySelector('.mus-caricamento:not(.mus-errore)');
+                if (attesa) attesa.remove();
+            };
+
+            MP.creaYouTube(el.querySelector('.mus-video'), {
+                videoId, inizio, marcatori, volume: 0, onErrore: errore,
+            }).then((player) => {
+                el._player = player;
+                costruisciWidgetMusica(el, player, MP.ondaPiatta(), corpo);
+                colonnaAttiva = { player, el };
+                avviaMusica({
+                    el,
+                    getVolume: () => player.getVolume(),
+                    setVolume: (v) => player.setVolume(v),
+                    inRiproduzione: () => player.inPlay,
+                }, conDissolvenza);
+                player.play();
+            }, errore);
+        }
+
+        function costruisciWidgetMusica(el, player, onda, corpo = el) {
+            const youtube = corpo !== el;
+            const volume = '<input type="range" class="mus-vol" min="0" max="1" step="0.02" title="Volume" aria-label="Volume">';
+            corpo.innerHTML = `
                 <div class="mus-riga">
                     <button type="button" class="mus-play" title="Play / pausa">❚❚</button>
                     <span class="mus-tempo">0:00 / 0:00</span>
-                    <input type="range" class="mus-vol" min="0" max="1" step="0.02" title="Volume" aria-label="Volume">
+                    ${youtube ? '' : volume}
                 </div>
+                ${youtube ? `<div class="mus-riga">
+                    <button type="button" class="mus-play mus-muto"></button>
+                    ${volume}
+                    <span class="mus-tempo mus-percento"></span>
+                </div>` : ''}
                 <canvas class="mus-onda" title="Clicca per spostarti nel brano"></canvas>
                 <div class="mus-timer">
                     <div class="mus-timer__nome"></div>
@@ -1421,16 +1466,29 @@
             btnPlay.addEventListener('click', () => player.alterna());
             slider.addEventListener('input', () => {
                 // Il volume scelto a mano vince su un'eventuale dissolvenza in corso
-                clearInterval(el._musica && el._musica.timerSfumatura);
+                fermaSfumatura(el._musica);
                 player.setVolume(parseFloat(slider.value));
             });
+            const btnMuto = el.querySelector('.mus-muto');
+            const percento = el.querySelector('.mus-percento');
+            if (btnMuto) {
+                let prima = VOLUME_MUSICA;
+                btnMuto.addEventListener('click', () => {
+                    const sfumava = fermaSfumatura(el._musica);
+                    const v = player.getVolume();
+                    if (v > 0) prima = sfumava ? VOLUME_MUSICA : v; // a metà dissolvenza v è solo di passaggio
+                    player.setVolume(v > 0 ? 0 : prima);
+                });
+            }
+            // Senza marcatori timer e Prosegui di un video sarebbero solo ingombro
+            if (youtube && !player.marcatori.length) timer.hidden = btnProsegui.hidden = true;
             btnProsegui.addEventListener('click', () => player.prosegui());
             canvas.addEventListener('click', (e) => {
                 const r = canvas.getBoundingClientRect();
                 player.vaiA((e.clientX - r.left) / r.width * player.durata);
             });
 
-            if (!player.marcatori.length) {
+            if (!player.marcatori.length && {{ 'false' if modalita_giocatrice else 'true' }}) {
                 lista.innerHTML = '<li class="mus-lista__vuota">Nessun marcatore: segnali da Audio → Marcatori.</li>';
             }
             const voci = player.marcatori.map(m => {
@@ -1448,6 +1506,14 @@
                 const st = player.stato();
                 btnPlay.textContent = st.inPlay ? '❚❚' : '▶';
                 tempo.textContent = MP.formatta(st.posizione) + ' / ' + MP.formatta(st.durata);
+                if (youtube) {
+                    // Il volume può cambiare anche dai comandi di YouTube
+                    const v = player.getVolume();
+                    slider.value = v;
+                    percento.textContent = Math.round(v * 100) + '%';
+                    btnMuto.textContent = v > 0 ? '🔊' : '🔇';
+                    btnMuto.title = v > 0 ? 'Muto' : 'Riattiva l\'audio';
+                }
                 timer.classList.toggle('mus-timer--attesa', st.inAttesa);
                 timer.classList.toggle('mus-timer--vicino', !st.inAttesa && st.tra != null && st.tra <= 10);
                 if (st.inAttesa) {
@@ -1538,47 +1604,15 @@
             audioWidgetTitle.title = nome;
             const conDissolvenza = sgomberaWidget();
 
-            if (tipo === 'youtube' && ytId) {
-                // Il player viene creato tramite la IFrame API di YouTube per poter
-                // impostare il volume iniziale e far ripartire il brano quando finisce
-                const segnaposto = document.createElement('div');
-                audioWidgetContent.appendChild(segnaposto);
-                caricaYouTubeApi(() => {
-                    if (!segnaposto.isConnected) return; // Nel frattempo è partita un'altra traccia
-                    new YT.Player(segnaposto, {
-                        width: '100%',
-                        height: '240', // Player abbastanza alto da mostrare tutti i controlli YT, incluso il volume
-                        videoId: ytId,
-                        playerVars: { start: Number(startTime) || 0 },
-                        events: {
-                            onReady: (ev) => {
-                                const player = ev.target;
-                                const iframe = player.getIframe();
-                                if (!iframe.isConnected) return; // Sostituita prima di essere pronta
-                                avviaMusica({
-                                    el: iframe,
-                                    getVolume: () => player.getVolume() / 100,
-                                    setVolume: (v) => player.setVolume(Math.round(v * 100)),
-                                    inRiproduzione: () => [YT.PlayerState.PLAYING, YT.PlayerState.BUFFERING].includes(player.getPlayerState()),
-                                }, conDissolvenza);
-                                player.playVideo();
-                            },
-                            onStateChange: (ev) => {
-                                // Loop: riparte finché non viene messa in pausa o sostituita
-                                if (ev.data === YT.PlayerState.ENDED) {
-                                    ev.target.seekTo(Number(startTime) || 0, true);
-                                    ev.target.playVideo();
-                                }
-                            },
-                        },
-                    });
-                });
+            let marcatori = [];
+            try { marcatori = JSON.parse(btn.dataset.audioMarcatori || '[]'); } catch (err) { /* nessuno */ }
+
+            if (tipo === 'youtube' && ytId && MP && MP.creaYouTube) {
+                avviaColonnaYouTube(ytId, Number(startTime) || 0, marcatori, conDissolvenza);
             } else if (tipo === 'file' && btn.dataset.audioSrc && window.MusicaPlayer) {
                 // Sblocca l'audio dentro il click: download e decodifica arrivano dopo,
                 // fuori dal gesto, e Safari altrimenti potrebbe restare muto.
                 MP.contesto().resume();
-                let marcatori = [];
-                try { marcatori = JSON.parse(btn.dataset.audioMarcatori || '[]'); } catch (err) { /* nessuno */ }
                 avviaColonnaSonora(btn.dataset.audioSrc, marcatori, conDissolvenza);
             } else {
                 audioWidgetContent.insertAdjacentHTML('beforeend', '<span style="font-size: 0.8rem; color: var(--ink-light);">Sorgente audio non valida.</span>');
