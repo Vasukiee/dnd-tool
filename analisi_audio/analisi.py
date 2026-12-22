@@ -36,7 +36,7 @@ def features(y, cfg):
     lento = _smussa_db(pot, cfg["energia"]["smussatura_s"] * fps)
     fine = _smussa_db(pot, cfg["energia"]["smussatura_fine_s"] * fps)
     flux = librosa.onset.onset_strength(y=y, sr=sr, hop_length=hop)[: len(t)]
-    return {"t": t, "fps": fps, "lento": lento, "fine": fine, "flux": flux}
+    return {"t": t, "fps": fps, "pot": pot, "lento": lento, "fine": fine, "flux": flux}
 
 
 def _aggancia(f, centro, prima, dopo):
@@ -219,7 +219,34 @@ def punto_loop(beats, inizio_sezione, fine, cfg):
     return round(float(b[np.argmin(np.abs(b - bersaglio))]), 1)
 
 
-def analizza(percorso, cfg=None):
+def loop_silenzioso(f, limite, tempo, cfg):
+    """Loop d'attesa per YouTube: (loop_da, fine) con il salto dove la musica è bassa.
+    `limite` è il primo istante ammesso per l'inizio. None se non c'è spazio."""
+    c = cfg["loop_youtube"]
+    t, sfuma = f["t"], c["dissolvenza_s"]
+    cum = np.concatenate([[0.0], np.cumsum(f["pot"])])
+
+    def livello(da, a):  # dB medi in [da, a), anche su vettori
+        i, j = np.searchsorted(t, da), np.searchsorted(t, a)
+        return 10 * np.log10(np.maximum((cum[j] - cum[i]) / np.maximum(1, j - i), 1e-10))
+
+    fini = tempo - np.arange(0, c["fine_prima_s"] + 1e-6, 0.05)
+    fine = float(fini[np.argmin(livello(fini - c["anticipo_s"] - sfuma, fini - c["anticipo_s"]))])
+    inizi = np.arange(max(limite, fine - c["durata_max_s"]), fine - c["durata_min_s"] + 1e-6, 0.05)
+    if not len(inizi):
+        return None
+    mediana = float(np.median(f["lento"][(t >= inizi[0]) & (t <= fine)]))
+    inizi = inizi[livello(inizi + sfuma, inizi + sfuma + 1.0) >= mediana - c["dopo_max_db"]]
+    if not len(inizi):
+        return None
+    entrata = np.maximum(livello(inizi, inizi + sfuma) - mediana, -c["livello_utile_db"])
+    costo = entrata - c["peso_durata_db"] * (fine - inizi)
+    return round(float(inizi[np.argmin(costo)]), 2), round(fine, 2)
+
+
+def analizza(percorso, cfg=None, loop_youtube_da=None):
+    """Con loop_youtube_da (secondi) i loop d'attesa sono quelli per YouTube e non
+    iniziano prima di quel punto; se no sono a tempo di battuta, per i brani file."""
     cfg = cfg or carica_config()
     y, sr = librosa.load(str(percorso), sr=cfg["audio"]["sr"], mono=True)
     f = features(y, cfg)
@@ -235,8 +262,16 @@ def analizza(percorso, cfg=None):
         base = "Silenzio" if x["tipo"] == "silenzio" else "Calo"
         prec = [s["tempo"] for s in sezioni if s["tempo"] < x["tempo"] - 1.0]
         inizio_sez = max(prec) if prec else 0.0
-        grezzi.append((0, {"base": base, "tipo": x["tipo"], "tempo": x["tempo"],
-                           "loop_da": punto_loop(beats, inizio_sez, x["tempo"], cfg),
+        tempo, loop_da = x["tempo"], punto_loop(beats, inizio_sez, x["tempo"], cfg)
+        if loop_da is not None and loop_youtube_da is not None:
+            # Il loop parte dopo il rientro dal silenzio o calo di prima; se non c'è spazio,
+            # almeno dopo il suo marcatore, o il player resterebbe preso nel loop precedente
+            cali = [s for s in silenzi if s["tempo"] < x["tempo"] - 1.0]
+            limite = max([inizio_sez, loop_youtube_da, *(s["tempo"] for s in cali)])
+            trovato = (loop_silenzioso(f, max([limite, *(s["fine"] or 0 for s in cali)]), tempo, cfg)
+                       or loop_silenzioso(f, limite, tempo, cfg))
+            loop_da, tempo = trovato or (None, tempo)
+        grezzi.append((0, {"base": base, "tipo": x["tipo"], "tempo": tempo, "loop_da": loop_da,
                            "confidenza": x["confidenza"]}))
         if x.get("dissolvenza") is not None:
             grezzi.append((3, {"base": "Dissolvenza", "tipo": "dissolvenza", "tempo": x["dissolvenza"],
@@ -275,7 +310,9 @@ def analizza(percorso, cfg=None):
         elif c["tipo"] == "climax_onda":
             nome += " (onda)"
         c["nome"] = nome
-        c["tempo"] = round(c["tempo"], 1)
+        # Al centesimo dove il loop è stato scelto apposta su un punto silenzioso
+        fino = loop_youtube_da is not None and c["loop_da"] is not None
+        c["tempo"] = round(c["tempo"], 2 if fino else 1)
         if c["loop_da"] is not None and c["loop_da"] > c["tempo"] - 0.1:
             c["loop_da"] = None
     candidati = [{"nome": c["nome"], "tipo": c["tipo"], "tempo": c["tempo"],

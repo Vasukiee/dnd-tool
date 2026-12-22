@@ -18,6 +18,7 @@
 
     var EPS = 0.02;
     var ANTICIPO = 0.2;     // il loop torna indietro un attimo prima, così il marcatore non si sente
+    var DISSOLVENZA = 0.3;  // il volume sfuma attorno al salto del loop, così la pausa suona come un respiro
     var SALTO_MANUALE = 1.5; // scarto (s) oltre il quale la posizione è cambiata per mano dell'utente
     var ATTESA_SALTO = 4;   // dopo un seekTo senza risposta per questo tempo ci si fida di YouTube
 
@@ -76,6 +77,8 @@
         this.ultimaPos = this.inizio;
         this.ultimaLettura = adesso();
         this._volumeMandato = 0;
+        this._sfuma = 1;        // da 0 a 1, moltiplica il volume attorno al salto del loop
+        this._ultimaSfumata = adesso();
         this.setVolume(opzioni.volume == null ? 0.3 : opzioni.volume);
         this.impostaMarcatori(opzioni.marcatori || []);
         var self = this;
@@ -138,9 +141,10 @@
         this.marcatori.forEach(function (m) { if (m.tempo > t + EPS) m.rilasciato = false; });
     };
 
-    P._cerca = function (t) {
+    // `loop`: è il salto del loop d'attesa, il volume resta a zero finché il video non riparte
+    P._cerca = function (t, loop) {
         // Con due salti di fila il video è ancora al punto di partenza del primo
-        this.salto = { da: this.salto ? this.salto.da : this.ultimaPos, a: t, quando: adesso() };
+        this.salto = { da: this.salto ? this.salto.da : this.ultimaPos, a: t, quando: adesso(), loop: !!loop };
         this.ultimaPos = t;
         this.yt.seekTo(t, true);
     };
@@ -153,9 +157,27 @@
         if (forza || bersaglio !== (this.loop ? this.loop.marcatore : null)) {
             this.loop = bersaglio ? { da: bersaglio.loop_da, a: bersaglio.tempo, marcatore: bersaglio } : null;
         }
-        if (!this.loop || this.salto || !this.inPlay) return;
-        var anticipo = Math.min(ANTICIPO, (this.loop.a - this.loop.da) / 2);
-        if (pos >= this.loop.a - anticipo) this._cerca(this.loop.da);
+        var manca = Infinity; // secondi al salto del loop
+        if (this.loop && !this.salto && this.inPlay) {
+            manca = this.loop.a - Math.min(ANTICIPO, (this.loop.a - this.loop.da) / 2) - pos;
+        }
+        this._sfumaSalto(manca);
+        if (manca <= 0) this._cerca(this.loop.da, true);
+    };
+
+    // Volume attorno al salto: scende a zero poco prima, resta a zero durante la pausa di
+    // YouTube e risale quando il video riparte (o se il loop viene rilasciato nel mentre).
+    P._sfumaSalto = function (manca) {
+        var ora = adesso();
+        var passo = (ora - this._ultimaSfumata) / DISSOLVENZA;
+        this._ultimaSfumata = ora;
+        var livello = Math.min(1, this._sfuma + passo);
+        if (this.salto && this.salto.loop) livello = 0;
+        else if (manca < DISSOLVENZA) livello = Math.min(livello, Math.max(0, manca / DISSOLVENZA));
+        if (livello === this._sfuma) return;
+        this._sfuma = livello;
+        // Col muto non c'è niente da sfumare, e si perderebbe il volume che YouTube si ricorda
+        if (this._volume > 0) this._mandaVolume();
     };
 
     P.play = function () {
@@ -185,7 +207,7 @@
         // Marcatore a ridosso della fine: il video è finito prima del salto. Un loop oltre la
         // fine (marcatori di un altro video) invece non si potrebbe mai raggiungere.
         if (this.loop && this.loop.da < this.durata - 0.5) {
-            this._cerca(this.loop.da);
+            this._cerca(this.loop.da, true);
             this.yt.playVideo();
             return;
         }
@@ -200,16 +222,20 @@
     P.setVolume = function (v) {
         this._volume = Math.min(1, Math.max(0, v));
         if (this.fermato) return;
-        this._volumeMandato = adesso();
-        this.yt.setVolume(Math.round(this._volume * 100));
+        this._mandaVolume();
         // YouTube ricorda il muto da un video all'altro
         if (this._volume > 0 && this.yt.isMuted()) this.yt.unMute();
+    };
+
+    P._mandaVolume = function () {
+        this._volumeMandato = adesso();
+        this.yt.setVolume(Math.round(this._volume * this._sfuma * 100));
     };
 
     // Il volume si può cambiare anche dai comandi di YouTube: lo si segue, ma non nel
     // secondo dopo un cambio chiesto da qui, che YouTube conferma in ritardo.
     P._leggiVolume = function () {
-        if (adesso() - this._volumeMandato < 1) return;
+        if (this._sfuma < 1 || adesso() - this._volumeMandato < 1) return;
         var v = this.yt.isMuted() ? 0 : Number(this.yt.getVolume()) / 100;
         if (isFinite(v) && Math.abs(v - this._volume) > 0.01) this._volume = v;
     };

@@ -53,6 +53,16 @@ battute = 4              # beat per battuta
 durata_min_s = 4.0
 durata_max_s = 16.0
 
+[loop_youtube]           # YouTube salta con una pausa: meglio sui punti silenziosi che a tempo
+durata_min_s = 6.0
+durata_max_s = 30.0
+fine_prima_s = 0.6       # il marcatore (fine del loop) si può anticipare al massimo di così
+anticipo_s = 0.2         # il player salta questo prima del marcatore (ANTICIPO in musica-youtube.js) ...
+dissolvenza_s = 0.3      # ... dopo aver sfumato per questo tempo (DISSOLVENZA)
+livello_utile_db = 15.0  # più silenzioso di così sotto la mediana del loop non serve
+dopo_max_db = 6.0        # nel secondo dopo l'inizio la musica deve esserci: al massimo così sotto la mediana
+peso_durata_db = 0.3     # dB a cui si rinuncia per ogni secondo di loop in più (meno salti)
+
 [unione]
 distanza_s = 1.5         # candidati più vicini di così: resta quello più importante
 

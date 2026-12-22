@@ -46,10 +46,10 @@ def in_tempo_video(candidati, scarto, inizio):
     quelli prima del punto di partenza e rinumera i nomi di conseguenza."""
     out = []
     for c in candidati:
-        tempo = round(c["tempo"] + scarto, 1)
+        tempo = round(c["tempo"] + scarto, 2)
         if tempo < inizio:
             continue
-        loop_da = None if c["loop_da"] is None else round(c["loop_da"] + scarto, 1)
+        loop_da = None if c["loop_da"] is None else round(c["loop_da"] + scarto, 2)
         if loop_da is not None and loop_da < inizio:
             loop_da = None
         out.append({**c, "tempo": tempo, "loop_da": loop_da})
@@ -90,7 +90,7 @@ def esporta(t, cfg, senza_loop, tieni_audio):
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(da), "-t", str(a - da),
                             "-i", str(audio), "-ac", "1", "-ar", str(cfg["audio"]["sr"]), str(wav)],
                            check=True)
-            r = analizza(wav, cfg)
+            r = analizza(wav, cfg, loop_youtube_da=max(0.0, inizio - da))
     finally:
         if not (gia_in_cache or tieni_audio):
             audio.unlink(missing_ok=True)
