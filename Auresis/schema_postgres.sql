@@ -277,6 +277,9 @@ ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS sipario_aperto BOOLEAN 
 ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS punti_extra_esaminati TEXT;
 -- Scene in cui il master ha già mostrato la lista "Da esaminare" ai giocatori (array JSON)
 ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS liste_mostrate TEXT;
+-- Spunti di conversazione (bottone @spunti del copione): i biglietti dei
+-- personaggi già mostrati e quale è aperto ora (JSON, vedi db.modifica_spunti)
+ALTER TABLE cronologie_indagine ADD COLUMN IF NOT EXISTS spunti TEXT;
 
 CREATE TABLE IF NOT EXISTS stato_nodi_cronologia (
     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

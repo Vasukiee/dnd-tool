@@ -2447,6 +2447,7 @@ def assicura_colonne_punti_interesse(force=False):
         ("scene_indagine", "punti_extra", "TEXT"),
         ("cronologie_indagine", "punti_extra_esaminati", "TEXT"),
         ("cronologie_indagine", "liste_mostrate", "TEXT"),
+        ("cronologie_indagine", "spunti", "TEXT"),
     ])
     _punto_interesse_assicurato = True
 
@@ -2970,6 +2971,39 @@ def set_lista_mostrata(cronologia_id, scena, mostra):
     conn.commit()
     cur.close()
     conn.close()
+
+
+def leggi_spunti(cronologia):
+    """Spunti di conversazione della cronologia:
+    {"aperta": chiave | None, "schede": {chiave: {"nome", "promemoria",
+    "voci": [{"testo", "chiesto"}]}}}, con chiave "scena|nome"."""
+    raw = (cronologia or {}).get("spunti")
+    return json.loads(raw) if raw else {"aperta": None, "schede": {}}
+
+
+def modifica_spunti(cronologia_id, applica):
+    """Applica `applica(stato, scena_corrente) -> stato` agli spunti della
+    cronologia, con la riga bloccata: la scena è quella vera in quel momento,
+    anche se cambia mentre la richiesta è in corso. Se ritorna None non scrive
+    nulla. Ritorna il risultato."""
+    assicura_colonne_punti_interesse()
+    conn = get_connection()
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT spunti, scena_corrente FROM cronologie_indagine WHERE id = %s FOR UPDATE",
+        (cronologia_id,),
+    )
+    row = cur.fetchone()
+    stato = applica(leggi_spunti({"spunti": row[0]}), row[1] or 0) if row else None
+    if stato is not None:
+        cur.execute(
+            "UPDATE cronologie_indagine SET spunti = %s WHERE id = %s",
+            (json.dumps(stato, ensure_ascii=False), cronologia_id),
+        )
+    conn.commit()
+    cur.close()
+    conn.close()
+    return stato
 
 
 def scena_e_lavagna(indagine_id, numero_scena):

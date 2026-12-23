@@ -121,7 +121,7 @@
 <script>
     window.INDAGINI_LIVE_CONFIG = {
         indagineId: {{ indagine.id }},
-        pollMs: 4000,
+        pollMs: {{ poll_live_ms|default(4000) }},
         endpoints: {
             avanzaScena: "{{ url_for('indagini.indagini_avanza_scena', indagine_id=indagine.id) }}",
             sipario: "{{ url_for('indagini.indagini_sipario', indagine_id=indagine.id) }}",

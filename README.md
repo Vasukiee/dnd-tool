@@ -96,6 +96,15 @@ python3 aggiorna_sessione.py  # menu per registrare eventi/NPC/quest dopo aver g
 - **Architettura Ibrida**: Se cloni il progetto e lo usi sul tuo computer, l'app usa `campagna.db` (SQLite) e salva copioni come file Markdown e immagini su disco in `static/scene_gifs`. Se usi il `.env` con un `DATABASE_URL` (es. Supabase), l'app si connette a Postgres e memorizza file e testo nel database per garantirne la persistenza in hosting come Render.
 - **Multimedialità**: Puoi associare tracce audio e GIF di sfondo alle tue Indagini e Copioni. Il codice gestisce automaticamente il caching per un'esperienza fluida.
 - **Colonna sonora sincronizzata**: in Audio → Nuova traccia puoi caricare un brano (MP3/OGG/M4A/WAV/FLAC, max 16 MB, salvato nel database). Da "Marcatori" segni i punti del brano (es. `climax`) e, se vuoi, un "loop da". Nel copione `@audio: Nome` avvia il brano e `@cue: climax` va sulla riga del dialogo. Il player mostra quanto manca al marcatore; se la musica ci arriva prima di te, ripete il pezzo d'attesa finché non premi *Prosegui* o il pulsante `@cue`.
+- **Spunti di conversazione**: un biglietto in alto a destra nella vista giocatrice, con il personaggio che ha davanti e gli argomenti di cui può parlargli. Suggerisce e basta: lei può chiedere qualunque altra cosa. Nel copione (pulsante 💬 dell'editor) si scrive così:
+  ```text
+  @spunti: 4-18 | Il carrettiere
+  Il figlio di Berto.
+  - Il suo lavoro
+  - La visita
+  @fine-spunti
+  ```
+  La riga sotto il nome è un promemoria facoltativo; il numero prima del trattino è l'indagine. Il biglietto compare solo quando premi *Mostra alla giocatrice*. Cliccando una voce nel copione la segni come già chiesta e sullo schermo si spegne. Un secondo blocco con lo stesso nome, più avanti, aggiunge argomenti al biglietto: serve per ciò che ha senso chiedere solo dopo una certa risposta. Il biglietto si chiude al cambio scena, con *Chiudi* o aprendo quello di un altro personaggio. Se manca `@fine-spunti` il blocco lo segnala nel copione e non si può mostrare. I blocchi non compaiono nel copione pubblico né nella ricerca della giocatrice, quindi scrivi nelle voci solo argomenti che non anticipano la risposta.
 - **Marcatori per YouTube**: il server non scarica mai i video. Sul proprio computer `analisi_audio/.venv/bin/python analisi_audio/esporta.py --id N` analizza la traccia e scrive un file in `analisi_audio/out/youtube/`; nell'app si carica quel file da Audio → Marcatori. Il player del copione comanda il video (salti, loop d'attesa, `@cue`) e ha il volume fuori dal riquadro.
 - **Auris Cancer**: ogni NPC ha un campo contaminazione (0-5) puramente narrativo, starà a te tracciarne il peso.
 
@@ -118,6 +127,7 @@ Tutte facoltative; vanno nel file `Auresis/.env` o nelle impostazioni dell'hosti
 | `SQLITE_PATH` | Percorso alternativo per il file SQLite (di default `Auresis/campagna.db`). |
 | `SESSION_COOKIE_SECURE` | `1` per inviare il cookie solo su HTTPS (su Render è automatico). |
 | `SUPABASE_URL`, `SUPABASE_BUCKET` | Per elencare gli effetti sonori caricati su Supabase Storage. |
+| `REGISTRO_URL` | Indirizzo del sito online. Facoltativo: `sessione_locale.py` lo visita ogni 5 minuti perché non si addormenti mentre giocate. |
 | `FLASK_DEBUG` | `1` per il debugger di Flask. Solo in locale. |
 | `DEBUG_TIMING` | `1` per stampare nel log, per ogni richiesta, tempo totale, CPU, numero di query e tempo passato sul database. |
 
@@ -130,6 +140,28 @@ python3 -m pytest tests
 ```
 
 I test girano su un database SQLite temporaneo: non toccano `campagna.db` né il database in cloud, anche se hai un `.env` configurato. Controllano i permessi (chi non è master non scrive), la modifica delle schede e soprattutto che nella vista giocatrice non trapeli nulla di nascosto. Su GitHub partono da soli a ogni push e pull request.
+
+## Condurre la sessione dal PC, senza ritardi
+
+Il sito online ha un ritardo inevitabile tra il click nel copione e ciò che appare sullo schermo. Se la giocatrice segue la partita in streaming, puoi condurre dal tuo PC e lasciare online solo la sua lavagna. Nella cartella `Auresis/`, con `DATABASE_URL` del database online (e `SUPABASE_URL`, per la soundboard) nel `.env`:
+
+```bash
+python3 sessione_locale.py
+```
+
+Copia la campagna sul PC (copioni, immagini, musica caricata, effetti della soundboard) e apre il Registro su **http://127.0.0.1:5000**: da lì usi copione e live view, e trasmetti la vista giocatrice. I brani di YouTube arrivano sempre da YouTube.
+
+- **Gli indizi che sblocchi** arrivano da soli sul sito online, dove la giocatrice apre la sua lavagna e la riordina quando vuole, anche a PC spento. Le sue modifiche si vedono nel tuo stream, e le tue sulla sua lavagna.
+- **Se cade la rete** continui a giocare: indizi e scene partono da soli quando torna. Solo la lavagna non si può spostare dal PC finché manca il collegamento, e le pagine è meglio averle già aperte. L'avviso in basso a destra, che nella vista giocatrice non compare, dice se la lavagna online è aggiornata.
+- **A fine sessione** premi `Ctrl+C` nel terminale e aspetta "Tutto online": partono anche orologio, alba, spunti e liste. Se il programma si chiude di colpo non perdi niente: parte tutto al prossimo avvio.
+- **Copioni e schede** in questa modalità si leggono soltanto: si modificano sul sito online, e valgono dalla copia successiva.
+- **Appena parte tocca già il sito online:** nelle partite attive con almeno un indizio sbloccato apre il sipario, e se serve torna a una scena che lei ha già visto, perché possa usare la lavagna. Vale anche per una prova.
+- Sipario chiuso e scene "solo GIF" non arrivano online, perché le nasconderebbero la lavagna. Una scena preparata a sipario chiuso arriva quando lo apri.
+- **L'indagine deve essere visibile alla giocatrice** sul sito online, altrimenti non può aprire la lavagna: l'avviso te lo ricorda.
+- **Se una cosa è cambiata sia sul PC sia online** (scena, orologio, partita attiva) resta quella online, con un avviso nel terminale. Gli indizi si sommano sempre.
+- Gli slot della soundboard si ricordano nel browser per ogni indirizzo: la prima volta sul PC vanno riassegnati.
+
+`python3 sessione_locale.py --senza-copia` riparte subito dalla copia già sul PC (utile se il programma si è chiuso a metà sessione). La copia sta in `Auresis/sessione_locale_dati/`, contiene l'intera campagna e non va condivisa.
 
 ## Deploy su Render (free)
 

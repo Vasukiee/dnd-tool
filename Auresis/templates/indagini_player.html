@@ -42,6 +42,18 @@
                 <ul class="player-esplora__lista" id="playerEsploraLista"></ul>
             </aside>
 
+            <!-- Spunti di conversazione: chi ha davanti e di cosa parlargli -->
+            <aside class="player-spunti" id="playerSpunti" aria-live="polite" hidden>
+                <p class="player-spunti__titolo">Spunti di conversazione</p>
+                <h2 class="player-spunti__nome"></h2>
+                <p class="player-spunti__promemoria"></p>
+                <svg class="player-spunti__crepa" viewBox="0 0 260 10" preserveAspectRatio="none" aria-hidden="true">
+                    <path d="M0 5 L34 4 L47 7 L78 3.5 L96 5.5 L131 4.5 L143 8 L158 2.5 L190 5 L222 4 L260 5.5"/>
+                    <path d="M143 8 L151 10 M78 3.5 L84 0.5"/>
+                </svg>
+                <ul class="player-spunti__lista"></ul>
+            </aside>
+
             <!-- Lavagna indizi: si srotola nelle scene marcate "lavagna" -->
             <div class="lavagna" id="lavagna" hidden aria-hidden="true">
                 <div class="lavagna__telo" id="lavagnaTelo">
@@ -92,7 +104,7 @@
 <script>
     window.INDAGINI_PLAYER_CONFIG = {
         indagineId: {{ indagine.id }},
-        pollMs: 2000,
+        pollMs: {{ poll_player_ms|default(2000) }},
         defaultBackgroundUrl: "{{ url_for('sfondo_default') }}",
         endpoints: {
             statoPlayer: "{{ url_for('indagini.indagini_stato_player', indagine_id=indagine.id) }}",
@@ -109,6 +121,7 @@
 <script src="{{ url_for('static', filename='indagini-shared.js') }}"></script>
 <script src="{{ url_for('static', filename='indagini-lavagna.js') }}"></script>
 <script src="{{ url_for('static', filename='indagini-orologio.js') }}"></script>
+<script src="{{ url_for('static', filename='indagini-spunti.js') }}"></script>
 <script src="{{ url_for('static', filename='indagini-player.js') }}"></script>
 
 {% endblock %}

@@ -5,9 +5,11 @@ import threading
 import time
 from datetime import datetime
 
+import copioni
 import db
 from auth import richiedi_master, utente_e_master, vista_ristretta
-from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for, \
+from sincronia import NonRaggiungibile
+from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for, \
     Response
 
 bp = Blueprint("indagini", __name__, url_prefix="/indagini")
@@ -401,6 +403,23 @@ def _lavagna_player(cronologia_attiva, scoperti_ids):
     return out
 
 
+def _chiave_spunti(scena, nome):
+    return f"{scena}|{nome.strip().casefold()}"
+
+
+def _spunti_player(cronologia, scena):
+    """Il biglietto "Spunti di conversazione" aperto nella scena in corso, o
+    None. Gli altri personaggi e le voci non ancora mostrate restano fuori."""
+    return _biglietto_aperto(db.leggi_spunti(cronologia), scena)
+
+
+def _biglietto_aperto(stato, scena):
+    aperta = stato["aperta"]
+    if not aperta or not aperta.startswith(f"{scena}|"):
+        return None
+    return stato["schede"].get(aperta)
+
+
 def _spegni_hud_se_solo_gif(indagine_id, scena, stato, scene=None):
     """Nelle scene "solo GIF" la player view mostra soltanto lo sfondo: lista,
     orologio, alba e lavagna non partono proprio, così niente compare (né suona) per
@@ -416,6 +435,7 @@ def _spegni_hud_se_solo_gif(indagine_id, scena, stato, scene=None):
         stato["orologio"] = None
         # L'alba tingerebbe la GIF (e la sua sirena potrebbe suonare)
         stato["alba"] = None
+        stato["spunti"] = None
         stato["lavagna"]["attiva"] = False
     return stato
 
@@ -806,6 +826,11 @@ def indagini_avanza_scena(indagine_id):
 
     sipario_aperto = cronologia_attiva.get("sipario_aperto", False)
     db.avanza_scena_cronologia(cronologia_attiva["id"], nuova_scena)
+    # La conversazione finisce con la scena: il biglietto degli spunti si chiude
+    # e non ricompare tornando indietro (le voci già chieste restano segnate)
+    db.modifica_spunti(cronologia_attiva["id"], lambda stato, _: (
+        {**stato, "aperta": None}
+        if stato["aperta"] and not stato["aperta"].startswith(f"{nuova_scena}|") else None))
     # Entrando in una scena la lavagna segue il segno dell'editor; il copione
     # può poi commutarla a mano (indagini_stato_lavagna).
     lavagna_aperta = db.scena_e_lavagna(indagine_id, nuova_scena)
@@ -875,6 +900,7 @@ def indagini_player(indagine_id):
         "punti_interesse": punti_interesse,
         "orologio": orologio,
         "alba": alba,
+        "spunti": _spunti_player(cronologia_attiva, scena_corrente_val),
         "lavagna": _lavagna_player(cronologia_attiva, scoperti_ids),
     }))
     return render_template(
@@ -922,6 +948,7 @@ def _stato_player(indagine_id):
             "punti_interesse": _punti_interesse_indagine(indagine_id, nodi, {}, None, prima_scena),
             "orologio": _orologio_player(indagine_id, nodi, {}, None, prima_scena),
             "alba": None,
+            "spunti": None,
             "lavagna": _lavagna_player(None, []),
         }))
     nodi, stati_sblocco = db.get_nodi_con_stato(indagine_id, cronologia_attiva["id"])
@@ -946,6 +973,7 @@ def _stato_player(indagine_id):
         "orologio": _orologio_player(indagine_id, nodi, stati_sblocco, cronologia_attiva, scena_corrente_val,
                                      scene=scene),
         "alba": _alba_player(indagine_id, cronologia_attiva, scene=scene),
+        "spunti": _spunti_player(cronologia_attiva, scena_corrente_val),
         "lavagna": _lavagna_player(cronologia_attiva, scoperti_ids),
     }, scene=scene))
 
@@ -1063,6 +1091,105 @@ def indagini_lista_esamina(indagine_id):
     })
 
 
+def _testo_spunti(v):
+    """Stringa ripulita, o None se il valore non è un testo accettabile."""
+    if not isinstance(v, str) or len(v) > copioni.SPUNTI_MAX_TESTO:
+        return None
+    return " ".join(v.split())
+
+
+def _applica_spunti(stato, dati, scena):
+    """Applica un'azione del master agli spunti. Ritorna (stato, errore, status):
+    stato None se non c'è nulla da scrivere."""
+    azione = dati.get("azione")
+    if azione == "chiudi":
+        return {**stato, "aperta": None}, None, 200
+    nome = _testo_spunti(dati.get("nome"))
+    if azione not in ("mostra", "chiesto") or not nome:
+        return None, "richiesta non valida", 400
+    chiave = _chiave_spunti(scena, nome)
+    scheda = stato["schede"].get(chiave)
+
+    if azione == "chiesto":
+        voce = _testo_spunti(dati.get("voce"))
+        if not voce:
+            return None, "richiesta non valida", 400
+        trovata = next((v for v in (scheda or {}).get("voci", [])
+                        if v["testo"].casefold() == voce.casefold()), None)
+        # Segnare una voce mai mostrata la rivelerebbe: si rifiuta
+        if trovata is None:
+            return None, "Questa voce non è ancora sul biglietto.", 409
+        trovata["chiesto"] = dati.get("chiesto", True) is not False
+        return stato, None, 200
+
+    voci = dati.get("voci")
+    promemoria = _testo_spunti(dati.get("promemoria") or "")
+    if not isinstance(voci, list) or len(voci) > copioni.SPUNTI_MAX_VOCI or promemoria is None:
+        return None, "richiesta non valida", 400
+    voci = [_testo_spunti(v) for v in voci]
+    if not all(voci) or not (voci or promemoria):
+        return None, "richiesta non valida", 400
+    scheda = scheda or {"nome": nome, "promemoria": "", "voci": []}
+    scheda["promemoria"] = promemoria or scheda["promemoria"]
+    presenti = {v["testo"].casefold() for v in scheda["voci"]}
+    for testo in voci:
+        if testo.casefold() not in presenti:
+            presenti.add(testo.casefold())
+            scheda["voci"].append({"testo": testo, "chiesto": False})
+    stato["schede"][chiave] = scheda
+    stato["aperta"] = chiave
+    return stato, None, 200
+
+
+@bp.route("/<int:indagine_id>/spunti", methods=["GET", "POST"])
+@richiedi_master
+def indagini_spunti(indagine_id):
+    """Spunti di conversazione (@spunti del copione), solo per il master.
+    GET: il biglietto che la giocatrice ha davanti. POST JSON:
+    {"azione": "mostra", "nome", "promemoria", "voci"} apre il biglietto del
+    personaggio, o gli aggiunge voci se c'era già nella scena;
+    {"azione": "chiesto", "nome", "voce", "chiesto"} spegne o riaccende una voce;
+    {"azione": "chiudi"} lo toglie dallo schermo."""
+    if not db.get_indagine(indagine_id):
+        return jsonify({"error": "non trovata"}), 404
+    cronologia = db.get_cronologia_attiva(indagine_id)
+    prima_scena = _prima_scena_nodi(db.get_nodi_indagine(indagine_id))
+    scena = (cronologia or {}).get("scena_corrente") or prima_scena
+    # In una scena "solo GIF" la giocatrice non vede nessun biglietto
+    solo_gif = db.scena_e_solo_gif(indagine_id, scena)
+    if request.method == "GET":
+        return jsonify({"spunti": None if solo_gif else _spunti_player(cronologia, scena)})
+
+    dati = request.get_json(silent=True)
+    if not isinstance(dati, dict):
+        return jsonify({"error": "richiesta non valida"}), 400
+    # Prova a vuoto: una richiesta sbagliata non deve creare una partita
+    _, errore, status = _applica_spunti(db.leggi_spunti(cronologia), dati, scena)
+    if errore:
+        return jsonify({"error": errore}), status
+    if solo_gif and dati["azione"] == "mostra":
+        return jsonify({"error": "Scena solo GIF: qui il biglietto non si vede."}), 409
+    if not cronologia:
+        if dati["azione"] == "chiudi":
+            return jsonify({"spunti": None})
+        nome = f"Cronologia del {datetime.now().strftime('%d/%m/%Y %H:%M')}"
+        cronologia = db.crea_cronologia(indagine_id, nome)
+
+    esito = {}
+
+    def applica(stato, scena_ora):
+        # Scena ed esito si decidono qui, a riga bloccata
+        scena_vera = scena_ora or prima_scena
+        nuovo, esito["errore"], esito["status"] = _applica_spunti(stato, dati, scena_vera)
+        esito["spunti"] = _biglietto_aperto(nuovo or stato, scena_vera)
+        return nuovo
+
+    db.modifica_spunti(cronologia["id"], applica)
+    if esito.get("errore"):
+        return jsonify({"error": esito["errore"]}), esito["status"]
+    return jsonify({"spunti": None if solo_gif else esito.get("spunti")})
+
+
 def _lavagna_corrente(indagine_id):
     """(cronologia attiva, id scoperti) per le rotte della lavagna."""
     cronologia = db.get_cronologia_attiva(indagine_id)
@@ -1148,8 +1275,13 @@ def indagini_modifica_lavagna(indagine_id):
     if not cronologia:
         return jsonify({"error": "nessuna cronologia attiva"}), 409
     ammessi = set(scoperti)
-    versione, stato = db.modifica_lavagna(
-        cronologia["id"], lambda s: _applica_op_lavagna(s, dati, ammessi))
+    # Nella sessione dal PC (sessione_locale.py) la lavagna sta online
+    modifica = current_app.extensions.get("sessione_locale", db).modifica_lavagna
+    try:
+        versione, stato = modifica(
+            cronologia["id"], lambda s, altri=(): _applica_op_lavagna(s, dati, ammessi | set(altri)))
+    except NonRaggiungibile:
+        return jsonify({"error": "lavagna online non raggiungibile"}), 503
     if versione is None:
         return jsonify({"error": "nessuna cronologia attiva"}), 409
     return jsonify({"attiva": bool(cronologia.get("lavagna_aperta")), "cronologia": cronologia["id"],

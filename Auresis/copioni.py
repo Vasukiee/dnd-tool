@@ -466,6 +466,169 @@ def _html_varianti(blocco, indice, renderizza, per_master=True):
     return "".join(parti)
 
 
+# Limiti di un biglietto, controllati anche dal server quando lo si mostra
+SPUNTI_MAX_VOCI = 40
+SPUNTI_MAX_TESTO = 400
+
+_RE_SPUNTI_INIZIO = re.compile(r"^\s*@spunti\b\s*:?\s*(.*?)\s*$", re.IGNORECASE)
+_RE_SPUNTI_TESTA = re.compile(r"^(\d+)(?:-\d+)?\s*\|\s*(.+)$")
+_RE_SPUNTI_FINE = re.compile(r"^\s*@fine[-_ ]?spunti\b.*$", re.IGNORECASE)
+_RE_SPUNTI_VOCE = re.compile(r"^\s*[-*]\s+(.+?)\s*$")
+_RE_SPUNTI_DIRETTIVA = re.compile(r"^\s*@\w")
+# Incontrate prima di @fine-spunti dicono che la chiusura manca davvero
+_RE_SPUNTI_CONFINE = re.compile(
+    r"^\s*(?:@(?:spunti|scena|varianti|versione|fine-varianti)\b|@@varianti-|#{1,6}\s)", re.IGNORECASE)
+# Righe che non possono stare in un blocco: ci si ferma lì se manca @fine-spunti
+_RE_SPUNTI_ESTRANEA = re.compile(r"^\s*(?:@|#|\*\*|>|\||---)")
+
+
+def _fine_blocco_spunti(righe, inizio):
+    """(prima riga dopo il blocco, chiuso) per il blocco @spunti aperto alla
+    riga prima di `inizio`. Senza @fine-spunti il blocco arriva alla prima
+    riga che di sicuro non gli appartiene: così un refuso non si mangia il
+    copione, e nel dubbio una riga resta nascosta alla giocatrice."""
+    for i in range(inizio, len(righe)):
+        if _RE_SPUNTI_FINE.match(righe[i]):
+            return i + 1, True
+        if _RE_SPUNTI_CONFINE.match(righe[i]):
+            break
+    voci = False
+    vuota = False  # la riga precedente era vuota
+    for i in range(inizio, len(righe)):
+        riga = righe[i]
+        if not riga.strip():
+            vuota = True
+            continue
+        if _RE_SPUNTI_VOCE.match(riga):
+            voci = True
+        elif (_RE_SPUNTI_ESTRANEA.match(riga) or (voci and vuota)
+              or (vuota and riga.lstrip().startswith("_"))):
+            return i, False
+        vuota = False
+    return len(righe), False
+
+
+def _testo_piano(testo):
+    """Il biglietto è testo semplice: via grassetti e corsivi del copione."""
+    testo = testo.replace("**", "")
+    return re.sub(r"(?<!\w)([_*])(?=\S)(.+?)(?<=\S)\1(?!\w)", r"\2", testo).strip()
+
+
+def _estrai_spunti(testo_md):
+    """Toglie dal testo gli spunti di conversazione di un personaggio:
+
+        @spunti: 4-18 | Il carrettiere       (indagine-scena | nome)
+        Il figlio di Berto.                   (promemoria, facoltativo)
+        - Il suo lavoro
+        - La visita
+        @fine-spunti
+
+    Come per @tempo il numero di scena è facoltativo e ignorato: il biglietto
+    compare nella scena in corso. Altre direttive scritte dentro il blocco
+    (es. @indizio) ne escono e finiscono subito dopo. Ritorna
+    (testo_con_segnaposto, blocchi), con blocchi lista di {"indagine", "nome",
+    "promemoria", "voci", "errore", "righe"}: con un errore (str) il blocco non
+    si può mostrare alla giocatrice, e "righe" è il suo testo originale."""
+    righe = testo_md.split("\n")
+    righe_out, blocchi = [], []
+    i = 0
+    while i < len(righe):
+        m = _RE_SPUNTI_INIZIO.match(righe[i])
+        if not m:
+            if not _RE_SPUNTI_FINE.match(righe[i]):
+                righe_out.append(righe[i])
+            i += 1
+            continue
+        fine, chiuso = _fine_blocco_spunti(righe, i + 1)
+        corpo = righe[i + 1:fine - 1 if chiuso else fine]
+        testa = _RE_SPUNTI_TESTA.match(m.group(1))
+        promemoria, voci, direttive = [], [], []
+        for riga in corpo:
+            v = _RE_SPUNTI_VOCE.match(riga)
+            if v:
+                voci.append(v.group(1))
+            elif _RE_SPUNTI_DIRETTIVA.match(riga):
+                direttive += [riga, ""]
+            elif riga.strip() and voci:
+                voci[-1] += " " + riga.strip()  # voce scritta su più righe
+            elif riga.strip():
+                promemoria.append(riga.strip())
+        righe_out += ["", f"@@spunti-{len(blocchi)}@@", "", *direttive]
+        blocco = {
+            "indagine": testa.group(1) if testa else None,
+            "nome": _testo_piano(testa.group(2) if testa else m.group(1)),
+            "promemoria": _testo_piano(" ".join(promemoria)),
+            "voci": [t for t in map(_testo_piano, voci) if t],
+            "righe": [r.strip() for r in righe[i:fine] if r.strip()],
+        }
+        blocco["errore"] = _errore_spunti(blocco, chiuso)
+        blocchi.append(blocco)
+        i = fine
+    return "\n".join(righe_out), blocchi
+
+
+def _errore_spunti(blocco, chiuso):
+    """Perché un blocco @spunti non si può mostrare, o None se è a posto."""
+    testi = [blocco["nome"], blocco["promemoria"], *blocco["voci"]]
+    if blocco["indagine"] is None or not blocco["nome"]:
+        return "la prima riga deve essere «@spunti: 4-18 | Nome»."
+    if not chiuso:
+        return "manca «@fine-spunti» dopo l'ultima voce."
+    if any(_RE_IMG.search(t) for t in testi):
+        return "il biglietto è solo testo, sposta l'immagine fuori dal blocco."
+    if not blocco["voci"] and not blocco["promemoria"]:
+        return "il blocco è vuoto, aggiungi un promemoria o almeno una voce."
+    if len(blocco["voci"]) > SPUNTI_MAX_VOCI:
+        return f"ci sono più di {SPUNTI_MAX_VOCI} voci."
+    if any(len(t) > SPUNTI_MAX_TESTO for t in testi):
+        return f"un testo supera i {SPUNTI_MAX_TESTO} caratteri."
+    return None
+
+
+_RE_SEGNAPOSTO_SPUNTI = re.compile(r"<p>\s*@@spunti-(\d+)@@\s*</p>|@@spunti-(\d+)@@")
+
+
+def togli_spunti(testo_md):
+    """Il copione senza i blocchi @spunti: è ciò che può leggere la giocatrice."""
+    return re.sub(r"@@spunti-\d+@@", "", _estrai_spunti(testo_md)[0])
+
+
+def _html_spunti(blocco):
+    """Comandi del master per un blocco @spunti: mostrare e chiudere il
+    biglietto, segnare le voci già chieste (il JS è in copioni_dettaglio.html).
+    Le voci si accendono solo quando sono sullo schermo della giocatrice."""
+    if blocco["errore"]:
+        righe = "\n".join(str(escape(r)) for r in blocco["righe"])
+        return ('<div class="copione-spunti copione-spunti--errore">'
+                f'<p>Spunti da correggere: {escape(blocco["errore"])}</p><pre>{righe}</pre></div>')
+    voci = "".join(
+        f'<li><button type="button" class="copione-spunti__voce" data-voce="{escape(v)}" '
+        f'aria-pressed="false" disabled>{escape(v)}</button></li>' for v in blocco["voci"])
+    promemoria = (f'<p class="copione-spunti__promemoria">{escape(blocco["promemoria"])}</p>'
+                  if blocco["promemoria"] else "")
+    return (f'<div class="copione-spunti" data-indagine-id="{blocco["indagine"]}" '
+            f'data-nome="{escape(blocco["nome"])}" data-promemoria="{escape(blocco["promemoria"])}">'
+            f'<p class="copione-spunti__titolo">Spunti di conversazione</p>'
+            f'<p class="copione-spunti__nome">{escape(blocco["nome"])}</p>{promemoria}'
+            f'<ul class="copione-spunti__voci">{voci}</ul>'
+            f'<div class="copione-spunti__comandi">'
+            f'<button type="button" class="btn btn--compact" data-spunti="mostra">Mostra alla giocatrice</button>'
+            f'<button type="button" class="btn btn--ghost btn--compact" data-spunti="chiudi" hidden>Chiudi</button>'
+            f'<span class="copione-spunti__stato" role="status"></span></div></div>')
+
+
+def _markdown_copione(testo_md, per_master, estensioni):
+    """Un pezzo di copione in HTML. Gli spunti escono dal testo prima di ogni
+    altra conversione e rientrano alla fine; nel copione pubblico spariscono."""
+    testo, spunti = _estrai_spunti(testo_md)
+    html = md_lib.markdown(_preprocessa(testo, per_master), extensions=estensioni)
+
+    def rimetti(m):
+        return _html_spunti(spunti[int(m.group(1) or m.group(2))]) if per_master else ""
+
+    return _RE_SEGNAPOSTO_SPUNTI.sub(rimetti, html) if spunti else html
+
+
 def _preprocessa(testo_md, per_master=True):
     """Immagini, Master/personaggi e tag @ prima della conversione markdown."""
     testo = _processa_tempo_tags(testo_md, per_master)
@@ -512,17 +675,16 @@ def renderizza_sessione(numero_sessione, sessioni=None, per_master=True):
         return None, None, None
 
     testo_unito, blocchi_varianti = _estrai_varianti(testo_unito)
-    testo_protetto = _preprocessa(testo_unito, per_master)
 
     # toc ci serve solo per assegnare id univoci agli heading (gestisce da
     # sola le collisioni, es. titoli duplicati -> id_1, id_2...), anche se
     # non possiamo fidarci della sua lista toc_tokens per il motivo sopra.
-    html = md_lib.markdown(testo_protetto, extensions=["nl2br", "toc"])
+    html = _markdown_copione(testo_unito, per_master, ["nl2br", "toc"])
 
     # Le versioni alternative si renderizzano a parte e prendono il posto
     # del loro segnaposto (che markdown ha chiuso in un <p>)
     def renderizza_versione(testo):
-        return md_lib.markdown(_preprocessa(testo, per_master), extensions=["nl2br"])
+        return _markdown_copione(testo, per_master, ["nl2br"])
 
     for i, blocco in enumerate(blocchi_varianti):
         html = html.replace(f"<p>{_segnaposto_varianti(i)}</p>",

@@ -6280,6 +6280,7 @@ html.indagini-player-page.has-react-motion .main > * {
 .player--solo-gif .graph-scene-overlay,
 .player--solo-gif .player-graph svg,
 .player--solo-gif .player-esplora,
+.player--solo-gif .player-spunti,
 .player--solo-gif .lavagna,
 .player--solo-gif .orologio-scena,
 .player--solo-gif .graph-scene-luce,
@@ -6455,6 +6456,113 @@ html.player-solo-gif .shell { padding-top: 0 !important; }
     .g-node-sposta,
     .player-graph .scena-box,
     .player-graph .scena-box__label { transition: none; }
+}
+
+/* --- Spunti di conversazione: il biglietto del personaggio che ha davanti ---
+   Solo transizioni: le animazioni sono spente di default (html.motion-disabled). */
+.player-spunti {
+    position: absolute;
+    top: 24px;
+    right: 24px;
+    z-index: 3;
+    width: min(330px, 44%);
+    padding: 20px 22px 22px 40px;
+    border-right: 1px solid var(--gold);
+    background: linear-gradient(270deg, rgba(15, 13, 11, 0.94), rgba(15, 13, 11, 0.82) 62%, rgba(15, 13, 11, 0));
+    pointer-events: none;
+    opacity: 0;
+    transform: translateX(14px);
+    transition: opacity 0.45s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.player-spunti[hidden] { display: none; }
+.player-spunti--aperto { opacity: 1; transform: none; }
+.player-spunti__titolo {
+    margin: 0 0 8px;
+    font-family: var(--font-mono);
+    font-size: 0.62rem;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--gold-bright);
+}
+.player-spunti__nome {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 1.6rem;
+    font-weight: 500;
+    line-height: 1.15;
+    color: var(--bone);
+    overflow-wrap: anywhere;
+}
+.player-spunti__promemoria {
+    margin: 6px 0 0;
+    font-family: var(--font-display);
+    font-size: 0.95rem;
+    font-style: italic;
+    line-height: 1.4;
+    color: var(--bone-dim);
+}
+.player-spunti__promemoria[hidden],
+.player-spunti__lista[hidden] { display: none; }
+/* La crepa d'oro si disegna da destra all'apertura */
+.player-spunti__crepa {
+    display: block;
+    width: 100%;
+    height: 10px;
+    margin: 12px 0;
+    overflow: visible;
+    clip-path: inset(-2px 0 -2px 100%);
+    transition: clip-path 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.15s;
+}
+.player-spunti--aperto .player-spunti__crepa { clip-path: inset(-2px 0 -2px 0); }
+.player-spunti__crepa path {
+    fill: none;
+    stroke: var(--gold-bright);
+    stroke-width: 1.1;
+    vector-effect: non-scaling-stroke;
+    filter: drop-shadow(0 0 3px rgba(201, 163, 92, 0.45));
+}
+.player-spunti__lista {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+.player-spunti__voce {
+    position: relative;
+    padding-left: 18px;
+    font-family: var(--font-display);
+    font-size: 1.08rem;
+    line-height: 1.3;
+    color: var(--bone);
+    overflow-wrap: anywhere;
+    transition: opacity 0.6s ease, transform 0.6s cubic-bezier(0.22, 1, 0.36, 1), color 0.6s ease;
+}
+.player-spunti__voce::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 0.48em;
+    width: 6px;
+    height: 6px;
+    border: 1px solid var(--gold-bright);
+    transform: rotate(45deg);
+    transition: background-color 0.6s ease;
+}
+.player-spunti__voce--fuori { opacity: 0; transform: translateX(10px); }
+/* Già chiesta: si spegne, senza barrarla. Non è una lista da completare. */
+.player-spunti__voce--chiesta { color: var(--bone-dim); opacity: 0.55; }
+.player-spunti__voce--chiesta::before { background: var(--gold); }
+.player-spunti--fitto .player-spunti__lista { gap: 5px; }
+.player-spunti--fitto .player-spunti__voce { font-size: 0.96rem; }
+@media (max-width: 800px) {
+    .player-spunti { top: 12px; right: 12px; width: min(260px, 70%); padding: 14px 14px 16px 28px; }
+    .player-spunti__nome { font-size: 1.25rem; }
+    .player-spunti__voce { font-size: 0.98rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .player-spunti, .player-spunti__crepa, .player-spunti__voce { transition: none; }
 }
 
 /* --- Pannello dettaglio nodo (versione player) --- */
@@ -6777,6 +6885,60 @@ html.player-solo-gif .shell { padding-top: 0 !important; }
 .copione-tempo__stato:empty { display: none; }
 .copione-tempo__stato.is-ritardo { color: var(--rust-bright); }
 
+/* ============================================================
+   Sezione: Spunti di conversazione nel copione (@spunti, solo master)
+   ============================================================ */
+
+.copione-spunti {
+    margin: 10px 0 22px;
+    padding: 12px 16px 14px;
+    border: 1px solid var(--ink-line);
+    border-right: 2px solid var(--gold-dim);
+    background: var(--ink-raised);
+    transition: border-color 0.3s ease;
+}
+.copione-spunti--aperto { border-color: var(--gold); }
+.copione-spunti--errore { color: var(--rust-bright); font-family: var(--font-mono); font-size: 0.8rem; }
+.copione-spunti--errore pre { margin: 8px 0 0; white-space: pre-wrap; font: inherit; color: var(--bone-dim); }
+.copione-spunti p { margin: 0; }
+.copione-spunti .copione-spunti__titolo {
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--gold);
+}
+.copione-spunti .copione-spunti__nome { font-family: var(--font-display); font-size: 1.15rem; color: var(--bone); }
+.copione-spunti .copione-spunti__promemoria { font-style: italic; color: var(--bone-dim); }
+.copione-spunti ul.copione-spunti__voci {
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 10px 0 12px;
+    padding: 0;
+}
+.copione-spunti__voci li { margin: 0; padding: 0; }
+.copione-spunti__voci li::before { content: none; }
+.copione-spunti__voce {
+    padding: 6px 12px;
+    border: 1px solid var(--gold-dim);
+    border-radius: 2px;
+    background: transparent;
+    color: var(--bone);
+    font-family: var(--font-display);
+    font-size: 0.95rem;
+    text-align: left;
+    cursor: pointer;
+}
+.copione-spunti__voce:hover:not(:disabled) { border-color: var(--gold-bright); }
+.copione-spunti__voce:disabled { border-style: dashed; border-color: var(--ink-line); color: var(--bone-dim); cursor: default; }
+.copione-spunti__voce[aria-pressed="true"] { background: rgba(156, 122, 60, 0.18); color: var(--bone-dim); }
+.copione-spunti__voce[aria-pressed="true"]::before { content: "✓ "; color: var(--gold-bright); }
+.copione-spunti__comandi { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.copione-spunti__comandi [hidden] { display: none; }
+.copione-spunti__stato { font-family: var(--font-mono); font-size: 0.74rem; color: var(--rust-bright); }
+
 .copione-varianti__scheda--suggerita {
     border-style: dashed dashed none dashed;
     border-color: var(--gold);
@@ -6855,3 +7017,24 @@ html.player-solo-gif .shell { padding-top: 0 !important; }
     border-color: var(--rust-bright);
     color: var(--rust-bright);
 }
+
+/* --- Sessione dal PC: collegamento con la lavagna online (solo master) --- */
+.stato-online {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 40;
+    max-width: 320px;
+    padding: 7px 12px;
+    border: 1px solid rgba(201, 163, 92, 0.24);
+    border-left: 3px solid #7fa38a;
+    background: rgba(15, 13, 11, 0.92);
+    color: var(--bone-dim);
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    line-height: 1.45;
+    pointer-events: none;
+}
+.stato-online[hidden] { display: none; }
+.stato-online--attesa { border-left-color: var(--gold); }
+.stato-online--fuori { border-left-color: #c0573f; color: var(--bone); }
