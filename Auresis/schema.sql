@@ -265,7 +265,8 @@ CREATE TABLE IF NOT EXISTS cronologie_indagine (
     lavagna_aperta BOOLEAN NOT NULL DEFAULT 0,
     orologio_offset TEXT,
     alba_attiva BOOLEAN NOT NULL DEFAULT 0,
-    alba_tacche INTEGER NOT NULL DEFAULT 0
+    alba_tacche INTEGER NOT NULL DEFAULT 0,
+    spunti TEXT
 );
 
 CREATE TABLE IF NOT EXISTS stato_nodi_cronologia (

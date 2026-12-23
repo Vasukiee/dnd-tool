@@ -29,7 +29,8 @@
 .player-header__lavagna[hidden] { display: none; }
 
 /* Lavagna e indizi classici sono esclusivi: via anche la lista "Da esaminare" */
-.player-graph.lavagna-aperta .player-esplora {
+.player-graph.lavagna-aperta .player-esplora,
+.player-graph.lavagna-aperta .player-spunti {
     opacity: 0;
     visibility: hidden;
     pointer-events: none;

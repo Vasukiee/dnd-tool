@@ -176,6 +176,10 @@
 
     aggiornaPuntiInteresse(RAW.punti_interesse);
 
+    // --- Spunti di conversazione ---
+    const spunti = window.IndaginiSpunti.crea(document.getElementById("playerSpunti"));
+    spunti.aggiorna(RAW.spunti);
+
     // --- Scena "solo GIF" ---
     // Il server spegne già lista, orologio e lavagna; qui si nasconde il
     // resto dell'HUD e lo sfondo resta da solo a schermo intero.
@@ -464,6 +468,7 @@
         if (lockedRect) lockedRect.classList.add("esplodi");
 
         // Nella player view, il nodo era invisibile → facciamo partire dall'esplosione
+        // Se intanto il grafo è stato ridisegnato il nodo non c'è più: ci si ferma
         setTimeout(() => {
             while (gEl.firstChild) gEl.removeChild(gEl.firstChild);
             const tExcl = document.createElementNS(SVG_NS, "text");
@@ -694,7 +699,9 @@
     // ambigue e riquadri di scena, più il margine PAD.
     function ingombroContenuto() {
         let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+        const rett = [];
         const allarga = r => {
+            rett.push(r);
             x1 = Math.min(x1, r.x1); y1 = Math.min(y1, r.y1);
             x2 = Math.max(x2, r.x2); y2 = Math.max(y2, r.y2);
         };
@@ -713,8 +720,8 @@
             const b = riquadroScena(membri, DIM_LAYOUT);
             allarga({ x1: b.x, y1: b.y, x2: b.x + b.w, y2: b.y + b.h });
         });
-        if (x1 === Infinity) return { x: 0, y: 0, w: 200 + PAD, h: 300 + PAD * 2 };
-        return { x: x1 - PAD, y: y1 - PAD, w: x2 - x1 + PAD * 2, h: y2 - y1 + PAD * 2 };
+        if (x1 === Infinity) return { x: 0, y: 0, w: 200 + PAD, h: 300 + PAD * 2, rett };
+        return { x: x1 - PAD, y: y1 - PAD, w: x2 - x1 + PAD * 2, h: y2 - y1 + PAD * 2, rett };
     }
 
     function aggiornaSVG(forceRefit) {
@@ -722,19 +729,32 @@
         const animato = pzInit;
         const svgRect = svg.getBoundingClientRect();
         const c = ingombroContenuto();
-        const scale = Math.min(
-            svgRect.width  > 0 ? svgRect.width  / c.w : 1,
-            svgRect.height > 0 ? svgRect.height / c.h : 1,
-            1
-        );
-        pz.s  = scale;
-        pz.tx = (svgRect.width  - c.w * scale) / 2 - c.x * scale;
-        pz.ty = Math.max(0, (svgRect.height - c.h * scale) / 2) - c.y * scale;
+        const adatta = larghezza => {
+            const s = Math.min(
+                larghezza      > 0 ? larghezza      / c.w : 1,
+                svgRect.height > 0 ? svgRect.height / c.h : 1,
+                1
+            );
+            return {
+                s,
+                tx: (larghezza - c.w * s) / 2 - c.x * s,
+                ty: Math.max(0, (svgRect.height - c.h * s) / 2) - c.y * s
+            };
+        };
+        pz = adatta(svgRect.width);
+        // Se il biglietto degli spunti coprirebbe un indizio, la bacheca si
+        // stringe nello spazio libero alla sua sinistra (se ce n'è abbastanza)
+        const b = spunti.ingombro();
+        const libera = b ? b.left - svgRect.left : 0;
+        if (b && libera >= svgRect.width / 2 && c.rett.some(r =>
+            pz.tx + r.x2 * pz.s > libera && pz.ty + r.y1 * pz.s < b.bottom - svgRect.top))
+            pz = adatta(libera);
         applyPZ(animato);
         // Un fit fatto su un grafo vuoto (es. pagina aperta sulla scena
         // lavagna) non vale: si rifà quando compare il primo nodo.
         pzInit = NODI.some(nodoDovrebbeEssereVisibile);
     }
+    spunti.suCambio = () => { if (pzInit) aggiornaSVG(true); };
 
     // ----------------------------------------------------------------
     // Render completo
@@ -886,6 +906,7 @@
             if (data.solo_gif && nodoDetailId !== null) chiudiDettaglio();
             orologio.aggiorna(data.orologio, data.scena_corrente);
             alba.aggiorna(data.alba);
+            spunti.aggiorna(data.spunti);
 
             const nuoviScopertiIds = new Set(data.scoperti_ids.map(Number));
             const nuovaScena = data.scena_corrente;

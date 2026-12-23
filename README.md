@@ -96,6 +96,15 @@ python3 aggiorna_sessione.py  # menu per registrare eventi/NPC/quest dopo aver g
 - **Architettura Ibrida**: Se cloni il progetto e lo usi sul tuo computer, l'app usa `campagna.db` (SQLite) e salva copioni come file Markdown e immagini su disco in `static/scene_gifs`. Se usi il `.env` con un `DATABASE_URL` (es. Supabase), l'app si connette a Postgres e memorizza file e testo nel database per garantirne la persistenza in hosting come Render.
 - **Multimedialità**: Puoi associare tracce audio e GIF di sfondo alle tue Indagini e Copioni. Il codice gestisce automaticamente il caching per un'esperienza fluida.
 - **Colonna sonora sincronizzata**: in Audio → Nuova traccia puoi caricare un brano (MP3/OGG/M4A/WAV/FLAC, max 16 MB, salvato nel database). Da "Marcatori" segni i punti del brano (es. `climax`) e, se vuoi, un "loop da". Nel copione `@audio: Nome` avvia il brano e `@cue: climax` va sulla riga del dialogo. Il player mostra quanto manca al marcatore; se la musica ci arriva prima di te, ripete il pezzo d'attesa finché non premi *Prosegui* o il pulsante `@cue`.
+- **Spunti di conversazione**: un biglietto in alto a destra nella vista giocatrice, con il personaggio che ha davanti e gli argomenti di cui può parlargli. Suggerisce e basta: lei può chiedere qualunque altra cosa. Nel copione (pulsante 💬 dell'editor) si scrive così:
+  ```text
+  @spunti: 4-18 | Il carrettiere
+  Il figlio di Berto.
+  - Il suo lavoro
+  - La visita
+  @fine-spunti
+  ```
+  La riga sotto il nome è un promemoria facoltativo; il numero prima del trattino è l'indagine. Il biglietto compare solo quando premi *Mostra alla giocatrice*. Cliccando una voce nel copione la segni come già chiesta e sullo schermo si spegne. Un secondo blocco con lo stesso nome, più avanti, aggiunge argomenti al biglietto: serve per ciò che ha senso chiedere solo dopo una certa risposta. Il biglietto si chiude al cambio scena, con *Chiudi* o aprendo quello di un altro personaggio. Se manca `@fine-spunti` il blocco lo segnala nel copione e non si può mostrare. I blocchi non compaiono nel copione pubblico né nella ricerca della giocatrice, quindi scrivi nelle voci solo argomenti che non anticipano la risposta.
 - **Marcatori per YouTube**: il server non scarica mai i video. Sul proprio computer `analisi_audio/.venv/bin/python analisi_audio/esporta.py --id N` analizza la traccia e scrive un file in `analisi_audio/out/youtube/`; nell'app si carica quel file da Audio → Marcatori. Il player del copione comanda il video (salti, loop d'attesa, `@cue`) e ha il volume fuori dal riquadro.
 - **Auris Cancer**: ogni NPC ha un campo contaminazione (0-5) puramente narrativo, starà a te tracciarne il peso.
 

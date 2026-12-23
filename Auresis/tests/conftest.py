@@ -61,7 +61,9 @@ class Cliente:
     def post(self, url, data=None, **kwargs):
         headers = dict(kwargs.pop("headers", {}))
         headers.setdefault("X-CSRFToken", self._token())
-        return self.client.post(url, data=data or {}, headers=headers, **kwargs)
+        if "json" not in kwargs:
+            kwargs["data"] = data or {}
+        return self.client.post(url, headers=headers, **kwargs)
 
     def sblocca(self):
         risposta = self.post("/sblocca-modalita", {"password": PASSWORD, "next": "/"})

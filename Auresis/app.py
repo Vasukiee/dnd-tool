@@ -1245,7 +1245,9 @@ def cerca():
         for s in copioni.elenca_sessioni():
             if player and not (s["numero"] == SESSIONE_TEMPLATE_NUMERO or completate_map.get(s["numero"])):
                 continue
-            snippet = _snippet(copioni.get_testo_sessione(s["numero"]), testo)
+            testo_copione = copioni.get_testo_sessione(s["numero"])
+            # Gli spunti anticipano di cosa si parlerà: mai negli estratti pubblici
+            snippet = _snippet(copioni.togli_spunti(testo_copione) if player else testo_copione, testo)
             if snippet:
                 voci_copioni.append({
                     "titolo": s.get("titolo") or f"Sessione {s['numero']}",

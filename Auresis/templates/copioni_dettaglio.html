@@ -614,6 +614,7 @@
     }
 </style>
 <script defer src="{{ url_for('static', filename='copioni-varianti.js') }}"></script>
+{% if not modalita_giocatrice %}<script defer src="{{ url_for('static', filename='copioni-spunti.js') }}"></script>{% endif %}
 {% endblock %}
 
 {% block heartbeat %}
