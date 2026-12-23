@@ -470,6 +470,7 @@
         // Nella player view, il nodo era invisibile → facciamo partire dall'esplosione
         // Se intanto il grafo è stato ridisegnato il nodo non c'è più: ci si ferma
         setTimeout(() => {
+            if (!gEl.isConnected) return;
             while (gEl.firstChild) gEl.removeChild(gEl.firstChild);
             const tExcl = document.createElementNS(SVG_NS, "text");
             tExcl.setAttribute("x", pos.x); tExcl.setAttribute("y", pos.y + 2);
@@ -482,10 +483,12 @@
             gEl.appendChild(tExcl);
 
             setTimeout(() => {
+                if (!gEl.isConnected) return;
                 while (gEl.firstChild) gEl.removeChild(gEl.firstChild);
                 renderStellaScoperta(gEl, pos, n, "riv-contenuto");
 
                 setTimeout(() => {
+                    if (!gEl.isConnected) return;
                     const ghost = creaGhostQuery(pos, true, RIV_R);
                     nodesGroup.appendChild(ghost);
                 }, 320);

@@ -8,6 +8,7 @@ Auresis/.mcp.json
 
 # File e cartelle locali generate dinamicamente
 Auresis/campagna.db
+Auresis/sessione_locale_dati/
 Auresis/copioni/
 Auresis/static/scene_gifs/
 Auresis/static/sfondi_luoghi/

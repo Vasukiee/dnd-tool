@@ -526,6 +526,11 @@
         {% endfor %}
         {% endif %}
         {% endwith %}
+        {% if sola_lettura %}
+        <div class="flash" id="solaLettura">{{ sola_lettura }}
+            {% if url_registro %}<a href="{{ url_registro }}{{ request.path }}" target="_blank" rel="noopener">Apri online</a>{% endif %}
+        </div>
+        {% endif %}
         {% block content %}{% endblock %}
     </main>
 </div>
@@ -629,6 +634,12 @@
 </div>
 
 <script defer src="{{ url_for('static', filename='site-motion-loader.js') }}"></script>
+
+{% if sessione_locale and request.endpoint != 'indagini.indagini_player' %}
+{# Sessione dal PC: mai sulla vista giocatrice, che va in streaming #}
+<div class="stato-online" id="statoOnline" role="status" hidden></div>
+<script defer src="{{ url_for('static', filename='stato-online.js') }}"></script>
+{% endif %}
 
 {# heartbeat (keep-alive Render): solo le pagine che lo richiedono, via block heartbeat #}
 {% block heartbeat %}{% endblock %}

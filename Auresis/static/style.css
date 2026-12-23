@@ -7017,3 +7017,24 @@ html.player-solo-gif .shell { padding-top: 0 !important; }
     border-color: var(--rust-bright);
     color: var(--rust-bright);
 }
+
+/* --- Sessione dal PC: collegamento con la lavagna online (solo master) --- */
+.stato-online {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 40;
+    max-width: 320px;
+    padding: 7px 12px;
+    border: 1px solid rgba(201, 163, 92, 0.24);
+    border-left: 3px solid #7fa38a;
+    background: rgba(15, 13, 11, 0.92);
+    color: var(--bone-dim);
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    line-height: 1.45;
+    pointer-events: none;
+}
+.stato-online[hidden] { display: none; }
+.stato-online--attesa { border-left-color: var(--gold); }
+.stato-online--fuori { border-left-color: #c0573f; color: var(--bone); }

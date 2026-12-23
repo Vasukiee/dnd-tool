@@ -1754,6 +1754,10 @@ def audio_bucket_files():
     Lista i file nel bucket Supabase SFX leggendo da storage.objects via Postgres.
     La LIST API di Supabase Storage è bloccata da RLS, quindi usiamo il DB già connesso.
     """
+    if "sessione_locale" in app.extensions:
+        import sessione_locale
+        return jsonify(sessione_locale.suoni(db.percorso_sqlite()))
+
     supabase_url = os.environ.get("SUPABASE_URL", "").rstrip("/")
     bucket = os.environ.get("SUPABASE_BUCKET", "SFX")
 

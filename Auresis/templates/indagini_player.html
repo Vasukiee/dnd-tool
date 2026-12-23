@@ -104,7 +104,7 @@
 <script>
     window.INDAGINI_PLAYER_CONFIG = {
         indagineId: {{ indagine.id }},
-        pollMs: 2000,
+        pollMs: {{ poll_player_ms|default(2000) }},
         defaultBackgroundUrl: "{{ url_for('sfondo_default') }}",
         endpoints: {
             statoPlayer: "{{ url_for('indagini.indagini_stato_player', indagine_id=indagine.id) }}",

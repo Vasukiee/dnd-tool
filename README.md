@@ -127,6 +127,7 @@ Tutte facoltative; vanno nel file `Auresis/.env` o nelle impostazioni dell'hosti
 | `SQLITE_PATH` | Percorso alternativo per il file SQLite (di default `Auresis/campagna.db`). |
 | `SESSION_COOKIE_SECURE` | `1` per inviare il cookie solo su HTTPS (su Render è automatico). |
 | `SUPABASE_URL`, `SUPABASE_BUCKET` | Per elencare gli effetti sonori caricati su Supabase Storage. |
+| `REGISTRO_URL` | Indirizzo del sito online. Facoltativo: `sessione_locale.py` lo visita ogni 5 minuti perché non si addormenti mentre giocate. |
 | `FLASK_DEBUG` | `1` per il debugger di Flask. Solo in locale. |
 | `DEBUG_TIMING` | `1` per stampare nel log, per ogni richiesta, tempo totale, CPU, numero di query e tempo passato sul database. |
 
@@ -139,6 +140,28 @@ python3 -m pytest tests
 ```
 
 I test girano su un database SQLite temporaneo: non toccano `campagna.db` né il database in cloud, anche se hai un `.env` configurato. Controllano i permessi (chi non è master non scrive), la modifica delle schede e soprattutto che nella vista giocatrice non trapeli nulla di nascosto. Su GitHub partono da soli a ogni push e pull request.
+
+## Condurre la sessione dal PC, senza ritardi
+
+Il sito online ha un ritardo inevitabile tra il click nel copione e ciò che appare sullo schermo. Se la giocatrice segue la partita in streaming, puoi condurre dal tuo PC e lasciare online solo la sua lavagna. Nella cartella `Auresis/`, con `DATABASE_URL` del database online (e `SUPABASE_URL`, per la soundboard) nel `.env`:
+
+```bash
+python3 sessione_locale.py
+```
+
+Copia la campagna sul PC (copioni, immagini, musica caricata, effetti della soundboard) e apre il Registro su **http://127.0.0.1:5000**: da lì usi copione e live view, e trasmetti la vista giocatrice. I brani di YouTube arrivano sempre da YouTube.
+
+- **Gli indizi che sblocchi** arrivano da soli sul sito online, dove la giocatrice apre la sua lavagna e la riordina quando vuole, anche a PC spento. Le sue modifiche si vedono nel tuo stream, e le tue sulla sua lavagna.
+- **Se cade la rete** continui a giocare: indizi e scene partono da soli quando torna. Solo la lavagna non si può spostare dal PC finché manca il collegamento, e le pagine è meglio averle già aperte. L'avviso in basso a destra, che nella vista giocatrice non compare, dice se la lavagna online è aggiornata.
+- **A fine sessione** premi `Ctrl+C` nel terminale e aspetta "Tutto online": partono anche orologio, alba, spunti e liste. Se il programma si chiude di colpo non perdi niente: parte tutto al prossimo avvio.
+- **Copioni e schede** in questa modalità si leggono soltanto: si modificano sul sito online, e valgono dalla copia successiva.
+- **Appena parte tocca già il sito online:** nelle partite attive con almeno un indizio sbloccato apre il sipario, e se serve torna a una scena che lei ha già visto, perché possa usare la lavagna. Vale anche per una prova.
+- Sipario chiuso e scene "solo GIF" non arrivano online, perché le nasconderebbero la lavagna. Una scena preparata a sipario chiuso arriva quando lo apri.
+- **L'indagine deve essere visibile alla giocatrice** sul sito online, altrimenti non può aprire la lavagna: l'avviso te lo ricorda.
+- **Se una cosa è cambiata sia sul PC sia online** (scena, orologio, partita attiva) resta quella online, con un avviso nel terminale. Gli indizi si sommano sempre.
+- Gli slot della soundboard si ricordano nel browser per ogni indirizzo: la prima volta sul PC vanno riassegnati.
+
+`python3 sessione_locale.py --senza-copia` riparte subito dalla copia già sul PC (utile se il programma si è chiuso a metà sessione). La copia sta in `Auresis/sessione_locale_dati/`, contiene l'intera campagna e non va condivisa.
 
 ## Deploy su Render (free)
 

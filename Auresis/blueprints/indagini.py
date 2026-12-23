@@ -8,7 +8,8 @@ from datetime import datetime
 import copioni
 import db
 from auth import richiedi_master, utente_e_master, vista_ristretta
-from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for, \
+from sincronia import NonRaggiungibile
+from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for, \
     Response
 
 bp = Blueprint("indagini", __name__, url_prefix="/indagini")
@@ -1274,8 +1275,13 @@ def indagini_modifica_lavagna(indagine_id):
     if not cronologia:
         return jsonify({"error": "nessuna cronologia attiva"}), 409
     ammessi = set(scoperti)
-    versione, stato = db.modifica_lavagna(
-        cronologia["id"], lambda s: _applica_op_lavagna(s, dati, ammessi))
+    # Nella sessione dal PC (sessione_locale.py) la lavagna sta online
+    modifica = current_app.extensions.get("sessione_locale", db).modifica_lavagna
+    try:
+        versione, stato = modifica(
+            cronologia["id"], lambda s, altri=(): _applica_op_lavagna(s, dati, ammessi | set(altri)))
+    except NonRaggiungibile:
+        return jsonify({"error": "lavagna online non raggiungibile"}), 503
     if versione is None:
         return jsonify({"error": "nessuna cronologia attiva"}), 409
     return jsonify({"attiva": bool(cronologia.get("lavagna_aperta")), "cronologia": cronologia["id"],
