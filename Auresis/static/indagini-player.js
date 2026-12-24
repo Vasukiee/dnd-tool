@@ -391,10 +391,11 @@
         aggiornaSVG(true);
     });
     let ridimensionaTimer = null;
-    window.addEventListener("resize", () => {
+    // Cambia la finestra, oppure il pannello del dettaglio le ruba spazio
+    new ResizeObserver(() => {
         clearTimeout(ridimensionaTimer);
         ridimensionaTimer = setTimeout(() => aggiornaSVG(true), 150);
-    });
+    }).observe(svg.parentElement);
 
     // ----------------------------------------------------------------
     // Helper stato nodo (PLAYER: mostra solo SCOPERTO)
@@ -912,9 +913,15 @@
         suArrivo: mostraArrivata,
     });
     // La lavagna si apre anche col pulsante, senza passare dal polling: chi la
-    // sta guardando non deve vedere né il primo piano né il suo volo.
-    new MutationObserver(() => { if (lavagnaAperta()) primoPiano.chiudi(); })
-        .observe(grafoBox, { attributes: true, attributeFilter: ["class"] });
+    // sta guardando non deve vedere né il primo piano né il suo volo. Quando la
+    // chiude, il prossimo aspetta che se ne sia andata.
+    let lavagnaPrima = false;
+    new MutationObserver(() => {
+        if (lavagnaAperta() === lavagnaPrima) return;
+        lavagnaPrima = !lavagnaPrima;
+        if (lavagnaPrima) primoPiano.chiudi();
+        else primoPiano.attendi(1350);
+    }).observe(grafoBox, { attributes: true, attributeFilter: ["class"] });
 
     function suonaScoperta(n) {
         const sfx = window.INDAGINI_PLAYER_CONFIG.sfx;
@@ -968,15 +975,21 @@
     // ----------------------------------------------------------------
     let pollingAttivo = true;
     let ultimoStatoTesto = null;
+    let giriPartiti = 0, ultimoGiroLetto = 0;
 
     async function poll() {
         if (!pollingAttivo || document.hidden) return;
+        const giro = ++giriPartiti;
         try {
             const resp = await fetch(window.INDAGINI_PLAYER_CONFIG.endpoints.statoPlayer);
             if (!resp.ok) return;
             // Risposta identica alla precedente (anche un 304 servito dalla
             // cache del browser): niente da ridisegnare.
             const testo = await resp.text();
+            // Con la rete lenta una risposta vecchia può arrivare dopo quella nuova:
+            // ritirerebbe l'indizio appena mostrato, per poi scoprirlo da capo
+            if (giro < ultimoGiroLetto) return;
+            ultimoGiroLetto = giro;
             if (testo === ultimoStatoTesto) return;
             ultimoStatoTesto = testo;
             const data = JSON.parse(testo);
@@ -994,7 +1007,6 @@
             if (data.scene_gifs) {
                 SCENE_GIFS = data.scene_gifs;
             }
-            const lavagnaPrima = lavagnaAperta();
             const listaCambiata = aggiornaPuntiInteresse(data.punti_interesse);
             const soloGifCambiata = aggiornaSoloGif(data.solo_gif);
             if (data.solo_gif && nodoDetailId !== null) chiudiDettaglio();
@@ -1047,7 +1059,6 @@
             const scenaVisibile = data.sipario_aperto && !data.solo_gif && !lavagnaAperta();
             if (!scenaVisibile || nuovaScena !== scenaCorrente) primoPiano.chiudi();
             if (data.sipario_aperto && !siparioPrima) primoPiano.attendi(2000);
-            else if (lavagnaPrima && !lavagnaAperta()) primoPiano.attendi(1350);
 
             if (!cambiato) {
                 if (listaCambiata || soloGifCambiata) aggiornaSVG(true);
@@ -1117,7 +1128,7 @@
 
         } catch (e) {
             console.warn("Polling error:", e);
-            primoPiano.chiudi(); // nessuna carta resti nascosta ad aspettarlo
+            primoPiano.avvia(); // chi era già in coda non deve restare nascosto ad aspettare
         }
     }
 

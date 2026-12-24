@@ -76,11 +76,13 @@ window.IndaginiPrimoPiano = (function () {
             corrente = coda.shift() || null;
             if (!corrente) { spegni(); return; }
             grafo.classList.add('primo-piano-aperto');
-            dopo(Math.max(0, liberoDa - Date.now()), prepara);
+            dopo(0, prepara);
         }
 
         function prepara() {
             const c = corrente;
+            const attesa = liberoDa - Date.now();
+            if (attesa > 0) { dopo(attesa, prepara); return; }
             if (eRivelazione(c.n) || !c.n.immagine_url) { entra(c); return; }
             // L'immagine si carica prima, così la scheda nasce già della sua misura
             const parti = () => { if (corrente === c && !c.el) dopo(0, () => entra(c)); };
@@ -173,16 +175,16 @@ window.IndaginiPrimoPiano = (function () {
             setTimeout(() => el.remove(), 200);
         }
 
-        // Un clic: via questo, avanti il prossimo
+        // Un clic: via questo, avanti il prossimo. Il livello resta su ancora un
+        // attimo, così un doppio clic non apre la carta che c'è sotto.
         function salta() {
             const c = corrente;
             if (!c || !c.el || c.saltato) return;
             c.saltato = true;
             c.sosta = false;
-            if (!coda.length) spegni();
             dissolvi(c.el);
             arriva(c);
-            dopo(200, prossimo);
+            dopo(300, prossimo);
         }
 
         // Via tutto subito: le carte in attesa compaiono nel grafo
