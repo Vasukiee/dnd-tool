@@ -1015,6 +1015,8 @@
         };
         // La musica si abbassa quando l'effetto si sente davvero, non mentre si scarica
         audio.addEventListener('playing', () => { audio._suona = true; abbassaMusica(); });
+        // Rete caduta a metà effetto: tace anche lui, la musica non resta bassa ad aspettarlo
+        audio.addEventListener('waiting', () => { audio._suona = false; abbassaMusica(); });
         audio.addEventListener('ended', fine);
         audio.addEventListener('pause', fine); // anche dai tasti multimediali della tastiera
         audio.addEventListener('error', errore);
@@ -1682,6 +1684,13 @@
         })();
         {% endif %}
 
+        // Col mouse il fuoco non resta sui comandi della musica: Spazio deve scorrere il
+        // testo, non ripremere il brano, la pausa o Prosegui
+        document.body.addEventListener('click', (e) => {
+            const btn = e.detail > 0 && e.target.closest('.btn-inline-audio, .btn-inline-cue, #audio-widget-content button');
+            if (btn) btn.blur();
+        });
+
         // Usiamo l'event delegation globale così il click funziona anche sui cloni generati in Modalità Scene
         document.body.addEventListener('click', function(e) {
             const btn = e.target.closest('.btn-inline-audio:not(.btn-audio-not-found)');
@@ -1692,9 +1701,6 @@
             const path = btn.dataset.audioPath;
             const nome = btn.dataset.audioNome;
             const startTime = btn.dataset.audioStart || 0;
-
-            // Col mouse il fuoco non resta qui: Spazio deve scorrere il testo, non ripremere il brano
-            if (e.detail > 0) btn.blur();
 
             // Il brano già in corso non riparte da capo; se è in pausa riprende
             const chiave = [tipo, ytId || btn.dataset.audioSrc, Number(startTime) || 0].join('|');
