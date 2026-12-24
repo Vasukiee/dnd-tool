@@ -18,11 +18,7 @@
     let SCENE_GIFS = RAW.scene_gifs || {};
 
     const siparioOverlay = document.getElementById("siparioOverlay");
-    if (RAW.sipario_aperto) {
-        siparioOverlay.classList.remove("attivo");
-    } else {
-        siparioOverlay.classList.add("attivo");
-    }
+    siparioOverlay.classList.toggle("attivo", !RAW.sipario_aperto);
 
     // --- Gestione sfondo scena ---
     const graphSceneBg = document.getElementById("graphSceneBg");
@@ -40,10 +36,8 @@
 
     // Entrata nella scena "solo GIF", come nei giochi a 16 bit: taglio netto
     // al nero, un attimo di buio e poi la GIF riemerge a 16 scatti di
-    // luminosità. Gli scatti li dà il JS e non un'animazione CSS: la regola
-    // html.motion-disabled (attiva di default) spegne tutte le animazioni,
-    // e questa fa parte della scena. La GIF si precarica durante il buio,
-    // così il fade non parte su un'immagine ancora a metà.
+    // luminosità, dati dal JS. La GIF si precarica durante il buio, così il
+    // fade non parte su un'immagine ancora a metà.
     const FADE_PASSI = 16;
     let fadeTimer = null;
 
@@ -135,6 +129,7 @@
     const esploraLista = document.getElementById("playerEsploraLista");
     let puntiPrecedenti = null; // {etichetta: esaminato} dell'ultimo render
 
+    // Restituisce true se la lista è cambiata (e con lei il suo ingombro)
     function aggiornaPuntiInteresse(voci) {
         voci = voci || [];
         const attuali = {};
@@ -144,7 +139,7 @@
             const vecchie = Object.keys(puntiPrecedenti);
             const identiche = vecchie.length === etichette.length &&
                 etichette.every(e => puntiPrecedenti[e] === attuali[e]);
-            if (identiche) return;
+            if (identiche) return false;
         }
         // Lista nuova (primo caricamento o cambio scena): le voci entrano in
         // sequenza. Stessa lista: si anima solo il tratto su quelle appena esaminate.
@@ -156,7 +151,11 @@
         voci.forEach((v, i) => {
             const li = document.createElement("li");
             li.className = "player-esplora__voce";
-            li.textContent = v.etichetta;
+            // Il tratto che barra la voce segue il testo riga per riga: serve uno span
+            const testo = document.createElement("span");
+            testo.className = "player-esplora__testo";
+            testo.textContent = v.etichetta;
+            li.appendChild(testo);
             if (v.esaminato) {
                 li.classList.add("player-esplora__voce--esaminata");
                 if (!listaNuova && puntiPrecedenti[v.etichetta] === false) {
@@ -172,6 +171,7 @@
         esploraBox.hidden = voci.length === 0;
         esploraBox.classList.toggle("player-esplora--completa", voci.length > 0 && voci.every(v => v.esaminato));
         puntiPrecedenti = attuali;
+        return true;
     }
 
     aggiornaPuntiInteresse(RAW.punti_interesse);
@@ -184,12 +184,19 @@
     // Il server spegne già lista, orologio e lavagna; qui si nasconde il
     // resto dell'HUD e lo sfondo resta da solo a schermo intero.
     const playerWrapper = document.querySelector(".player-wrapper");
+    let rientroTimer = null;
+    // Restituisce true se si è entrati o usciti
     function aggiornaSoloGif(attiva) {
+        const prima = soloGifAttiva;
         soloGifAttiva = Boolean(attiva);
+        clearTimeout(rientroTimer);
+        playerWrapper.classList.toggle("player--rientro", prima && !soloGifAttiva);
+        rientroTimer = setTimeout(() => playerWrapper.classList.remove("player--rientro"), 1100);
         playerWrapper.classList.toggle("player--solo-gif", Boolean(attiva));
         // Anche barra laterale e palette comandi del sito: in screenshare
         // deve vedersi soltanto la GIF.
         document.documentElement.classList.toggle("player-solo-gif", Boolean(attiva));
+        return prima !== soloGifAttiva;
     }
     aggiornaSoloGif(RAW.solo_gif);
 
@@ -205,8 +212,12 @@
     });
     alba.aggiorna(RAW.alba);
 
-    const NODE_W = 170;
-    const NODE_H = 80;
+    // Misure solo di questa vista: devono restare leggibili in uno streaming
+    // compresso (la vista live ha le sue)
+    const NODE_W = 240;
+    const NODE_H = 84;
+    const SCALA_MAX = 1.6;
+    const ORO = "#C9A35C", ORO_SPENTO = "#9C7A3C";
     const PAD = 40;
     const GHOST_GAP = 90;
     const GHOST_R = 28;
@@ -214,7 +225,7 @@
     const RIV_R = Math.round(NODE_H * 1.8);
     const RIV_r = Math.round(RIV_R * 0.42);
     const BOX_PAD = 22;
-    const BOX_TITLE_H = 18;
+    const BOX_TITLE_H = 24;
     const DIM_LAYOUT = {
         nodeW: NODE_W, nodeH: NODE_H, pad: PAD, rivR: RIV_R,
         ghostGap: GHOST_GAP, ghostR: GHOST_R, boxPad: BOX_PAD, boxTitleH: BOX_TITLE_H,
@@ -322,14 +333,16 @@
     // ----------------------------------------------------------------
     // Pan e zoom
     // ----------------------------------------------------------------
+    const movimentoRidotto = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const PZ_MIN = 0.15, PZ_MAX = 4;
     let pz = { tx: 0, ty: 0, s: 1 };
     let pzInit = false;
-    // Dopo un pan/zoom a mano la vista resta dove l'ha messa il master
+    // Dopo un pan/zoom a mano la vista resta dove l'ha messa il master, fino al
+    // prossimo indizio, al cambio di scena o a un doppio clic sullo sfondo
     let pzManuale = false;
 
     function applyPZ(animato) {
-        root.style.transition = animato ? "transform 0.8s cubic-bezier(0.4, 0, 0.2, 1)" : "none";
+        root.style.transition = animato && !movimentoRidotto() ? "transform 0.8s cubic-bezier(0.4, 0, 0.2, 1)" : "none";
         root.style.transform = `translate(${pz.tx}px, ${pz.ty}px) scale(${pz.s})`;
     }
 
@@ -372,6 +385,17 @@
     svg.addEventListener("click", e => {
         if (pzDragMoved) { e.stopPropagation(); pzDragMoved = false; }
     }, true);
+    svg.addEventListener("dblclick", e => {
+        if (e.target.closest(".g-node")) return;
+        pzManuale = false;
+        aggiornaSVG(true);
+    });
+    let ridimensionaTimer = null;
+    // Cambia la finestra, oppure il pannello del dettaglio le ruba spazio
+    new ResizeObserver(() => {
+        clearTimeout(ridimensionaTimer);
+        ridimensionaTimer = setTimeout(() => aggiornaSVG(true), 150);
+    }).observe(svg.parentElement);
 
     // ----------------------------------------------------------------
     // Helper stato nodo (PLAYER: mostra solo SCOPERTO)
@@ -396,30 +420,71 @@
     }
 
     // ----------------------------------------------------------------
+    // Titoli su più righe
+    // ----------------------------------------------------------------
+    const penna = document.createElement("canvas").getContext("2d");
+
+    // Prova le misure in ordine e si ferma alla prima in cui il titolo sta
+    // intero; se non basta nemmeno l'ultima, lo tronca lì.
+    // misure: [{corpo, righe}]  ->  {corpo, righe: [testo]}
+    function impaginaTitolo(testo, larghezza, peso, misure) {
+        let esito = null;
+        for (const m of misure) {
+            penna.font = `${peso} ${m.corpo}px Fraunces, serif`;
+            const ciSta = t => penna.measureText(t).width <= larghezza;
+            const righe = [""];
+            let intero = true;
+            testo.trim().split(/\s+/).forEach(parola => {
+                const riga = righe[righe.length - 1];
+                const prova = riga ? `${riga} ${parola}` : parola;
+                if (ciSta(prova)) righe[righe.length - 1] = prova;
+                else if (riga) righe.push(parola);
+                else righe[righe.length - 1] = parola;
+                if (!ciSta(righe[righe.length - 1])) intero = false;
+            });
+            esito = { corpo: m.corpo, righe };
+            if (intero && righe.length <= m.righe) return esito;
+            if (m !== misure[misure.length - 1]) continue;
+            const resto = righe.slice(m.righe - 1).join(" ");
+            esito.righe = righe.slice(0, m.righe - 1).concat(resto).map(r => {
+                if (ciSta(r)) return r;
+                while (r && !ciSta(r + "…")) r = r.slice(0, -1);
+                return r.trimEnd() + "…";
+            });
+        }
+        return esito;
+    }
+
+    function disegnaTitolo(padre, x, y, colore, peso, titolo) {
+        const passo = titolo.corpo * 1.18;
+        const t = document.createElementNS(SVG_NS, "text");
+        t.setAttribute("text-anchor", "middle");
+        t.setAttribute("font-family", "Fraunces, serif");
+        t.setAttribute("font-size", titolo.corpo); t.setAttribute("font-weight", peso);
+        t.setAttribute("fill", colore);
+        titolo.righe.forEach((riga, i) => {
+            const r = document.createElementNS(SVG_NS, "tspan");
+            r.setAttribute("x", x);
+            // 0.34 em: dalla linea di base al centro ottico delle lettere
+            r.setAttribute("y", y + (i - (titolo.righe.length - 1) / 2) * passo + titolo.corpo * 0.34);
+            r.textContent = riga;
+            t.appendChild(r);
+        });
+        padre.appendChild(t);
+    }
+
+    // ----------------------------------------------------------------
     // Helpers rivelazione
     // ----------------------------------------------------------------
-    function renderStellaScoperta(gEl, pos, n, animClass) {
-        const wrap = document.createElementNS(SVG_NS, "g");
-        if (animClass) wrap.classList.add(animClass);
-
+    function renderStellaScoperta(gEl, pos, n) {
         const poly = document.createElementNS(SVG_NS, "polygon");
         poly.setAttribute("points", stellaPunti(pos.x, pos.y, RIV_R, RIV_r, 9));
         poly.setAttribute("fill", "#3D0F0F");
         poly.setAttribute("stroke", "#8A3A3A");
         poly.setAttribute("stroke-width", "2.5");
-        wrap.appendChild(poly);
-
-        const titolo = n.titolo.length > 16 ? n.titolo.slice(0, 14) + "…" : n.titolo;
-        const tTit = document.createElementNS(SVG_NS, "text");
-        tTit.setAttribute("x", pos.x); tTit.setAttribute("y", pos.y + 5);
-        tTit.setAttribute("text-anchor", "middle"); tTit.setAttribute("dominant-baseline", "middle");
-        tTit.setAttribute("font-family", "Fraunces, serif");
-        tTit.setAttribute("font-size", "15"); tTit.setAttribute("font-weight", "700");
-        tTit.setAttribute("fill", "#C87070");
-        tTit.textContent = titolo;
-        wrap.appendChild(tTit);
-
-        gEl.appendChild(wrap);
+        gEl.appendChild(poly);
+        disegnaTitolo(gEl, pos.x, pos.y, "#F0B0A0", 700,
+            impaginaTitolo(n.titolo, RIV_R * 1.2, 700, [{ corpo: 20, righe: 2 }, { corpo: 17, righe: 3 }]));
     }
 
     function creaGhostQuery(pos, animato, startOffsetX) {
@@ -463,42 +528,25 @@
         return gGhost;
     }
 
-    function animaRivelazione(gEl, pos, n) {
-        const lockedRect = gEl.querySelector(".riv-locked-rect");
-        if (lockedRect) lockedRect.classList.add("esplodi");
-
-        // Nella player view, il nodo era invisibile → facciamo partire dall'esplosione
-        // Se intanto il grafo è stato ridisegnato il nodo non c'è più: ci si ferma
-        setTimeout(() => {
-            if (!gEl.isConnected) return;
-            while (gEl.firstChild) gEl.removeChild(gEl.firstChild);
-            const tExcl = document.createElementNS(SVG_NS, "text");
-            tExcl.setAttribute("x", pos.x); tExcl.setAttribute("y", pos.y + 2);
-            tExcl.setAttribute("text-anchor", "middle"); tExcl.setAttribute("dominant-baseline", "middle");
-            tExcl.setAttribute("font-family", "Fraunces, serif");
-            tExcl.setAttribute("font-size", "68"); tExcl.setAttribute("font-weight", "600");
-            tExcl.setAttribute("fill", "#8A3A3A");
-            tExcl.classList.add("riv-excl");
-            tExcl.textContent = "!";
-            gEl.appendChild(tExcl);
-
-            setTimeout(() => {
-                if (!gEl.isConnected) return;
-                while (gEl.firstChild) gEl.removeChild(gEl.firstChild);
-                renderStellaScoperta(gEl, pos, n, "riv-contenuto");
-
-                setTimeout(() => {
-                    if (!gEl.isConnected) return;
-                    const ghost = creaGhostQuery(pos, true, RIV_R);
-                    nodesGroup.appendChild(ghost);
-                }, 320);
-            }, 520);
-        }, 150);
-    }
-
     // ----------------------------------------------------------------
     // Crea elemento SVG nodo (PLAYER: solo stato SCOPERTO)
     // ----------------------------------------------------------------
+    // Le miniature si riusano da un ridisegno all'altro, così non lampeggiano
+    const miniature = new Map(); // "id url" -> <image>, oppure null se non si carica
+    function miniatura(n) {
+        const chiave = `${n.id} ${n.immagine_url}`;
+        if (!miniature.has(chiave)) {
+            const img = document.createElementNS(SVG_NS, "image");
+            img.setAttribute("width", NODE_H - 2); img.setAttribute("height", NODE_H - 2);
+            img.setAttribute("preserveAspectRatio", "xMidYMid slice");
+            // Se non si carica, il titolo si riprende tutta la carta
+            img.addEventListener("error", () => { miniature.set(chiave, null); renderTutti(); });
+            img.setAttribute("href", n.immagine_url);
+            miniature.set(chiave, img);
+        }
+        return miniature.get(chiave);
+    }
+
     function creaElementoNodo(n, animClass) {
         const pos = g.node(String(n.id));
         if (!pos) return null;
@@ -520,61 +568,35 @@
         });
 
         if (isRiv) {
-            renderStellaScoperta(gEl, pos, n, null);
+            renderStellaScoperta(gEl, pos, n);
             gEl._ghostDaAggiungere = creaGhostQuery(pos, false, RIV_R);
         } else {
             const rect = document.createElementNS(SVG_NS, "rect");
             rect.setAttribute("x", x); rect.setAttribute("y", y);
             rect.setAttribute("width", NODE_W); rect.setAttribute("height", NODE_H);
             rect.setAttribute("rx", 4);
-            rect.setAttribute("fill", "#1E1A14"); rect.setAttribute("stroke", "#5C8A71");
-            rect.setAttribute("stroke-width", "1");
+            rect.setAttribute("fill", "#1E1A14"); rect.setAttribute("stroke", ORO_SPENTO);
+            rect.setAttribute("stroke-width", "1.5");
             gEl.appendChild(rect);
 
             // Niente numero del nodo: i salti (#11, #16…) direbbero quanti indizi mancano
 
-            const titolo = n.titolo.length > 22 ? n.titolo.slice(0, 20) + "…" : n.titolo;
-            const tTit = document.createElementNS(SVG_NS, "text");
-            tTit.setAttribute("x", pos.x); tTit.setAttribute("y", y + 34);
-            tTit.setAttribute("text-anchor", "middle");
-            tTit.setAttribute("font-family", "IBM Plex Sans, sans-serif");
-            tTit.setAttribute("font-size", "13"); tTit.setAttribute("font-weight", "500");
-            tTit.setAttribute("fill", "#E8E2D5");
-            tTit.textContent = titolo;
-            gEl.appendChild(tTit);
-
-            if (n.descrizione) {
-                const desc = n.descrizione.length > 28 ? n.descrizione.slice(0, 26) + "…" : n.descrizione;
-                const tDesc = document.createElementNS(SVG_NS, "text");
-                tDesc.setAttribute("x", pos.x); tDesc.setAttribute("y", y + 50);
-                tDesc.setAttribute("text-anchor", "middle");
-                tDesc.setAttribute("font-family", "IBM Plex Sans, sans-serif");
-                tDesc.setAttribute("font-size", "10"); tDesc.setAttribute("fill", "#A89F8C");
-                tDesc.textContent = desc;
-                gEl.appendChild(tDesc);
+            const foto = n.immagine_url ? miniatura(n) : null;
+            if (foto) {
+                foto.setAttribute("x", x + 1); foto.setAttribute("y", y + 1);
+                gEl.appendChild(foto);
             }
-
-            if (n.immagine_url) {
-                const img = document.createElementNS(SVG_NS, "text");
-                img.setAttribute("x", x + NODE_W - 10); img.setAttribute("y", y + 16);
-                img.setAttribute("text-anchor", "end"); img.setAttribute("font-size", "12");
-                img.setAttribute("fill", "#9C7A3C"); img.textContent = "🖼";
-                gEl.appendChild(img);
-            }
-
-            const badge = document.createElementNS(SVG_NS, "circle");
-            badge.setAttribute("cx", x + NODE_W - 8); badge.setAttribute("cy", y + 8);
-            badge.setAttribute("r", 4);
-            badge.setAttribute("fill", "#5C8A71");
-            gEl.appendChild(badge);
+            const spazio = foto ? NODE_W - NODE_H : NODE_W;
+            disegnaTitolo(gEl, x + NODE_W - spazio / 2, pos.y, "#E8E2D5", 600,
+                impaginaTitolo(n.titolo, spazio - 22, 600, [{ corpo: 20, righe: 2 }, { corpo: 17, righe: 3 }, { corpo: 15, righe: 4 }]));
 
             // Etichetta scena di provenienza per nodi richiamati
             if (isRich) {
                 const lbl = document.createElementNS(SVG_NS, "text");
                 lbl.setAttribute("x", x + 4); lbl.setAttribute("y", y - 5);
                 lbl.setAttribute("font-family", "JetBrains Mono, monospace");
-                lbl.setAttribute("font-size", "8");
-                lbl.setAttribute("fill", "#5C5040");
+                lbl.setAttribute("font-size", "11");
+                lbl.setAttribute("fill", ORO_SPENTO);
                 lbl.setAttribute("letter-spacing", "0.04em");
                 lbl.textContent = `da S.${scenaNodo(n)}`;
                 gEl.appendChild(lbl);
@@ -586,8 +608,17 @@
     // ----------------------------------------------------------------
     // Frecce (solo tra nodi scoperti e visibili)
     // ----------------------------------------------------------------
-    function disegnaFrecce(animEdgeSet) {
+    function disegnaFrecce(animEdgeSet, spostati) {
         edgesGroup.innerHTML = "";
+        // Un filo compare quando i due capi sono arrivati
+        const aggiungi = (filo, a, b) => {
+            filo.dataset.a = a; filo.dataset.b = b;
+            if (primoPiano.attende(a) || primoPiano.attende(b)) {
+                filo.style.opacity = "0";
+                filo.classList.remove("edge-new"); // la prende quando compare
+            }
+            edgesGroup.appendChild(filo);
+        };
 
         NODI.forEach(n => {
             if (statiCorrente[n.id] !== "SCOPERTO") return;
@@ -604,10 +635,11 @@
                 const linea = document.createElementNS(SVG_NS, "line");
                 linea.setAttribute("x1", x1); linea.setAttribute("y1", y1);
                 linea.setAttribute("x2", x1 + ARROW_AMB_LEN); linea.setAttribute("y2", y1);
-                linea.setAttribute("stroke", "#3A322A");
-                linea.setAttribute("stroke-width", "1.5");
-                linea.setAttribute("marker-end", "url(#arrowhead)");
-                edgesGroup.appendChild(linea);
+                linea.setAttribute("stroke", ORO_SPENTO);
+                linea.setAttribute("stroke-opacity", "0.45");
+                linea.setAttribute("stroke-width", "2");
+                linea.setAttribute("marker-end", "url(#arrowhead-aperta)");
+                aggiungi(linea, n.id, n.id);
             } else {
                 // Archi reali verso figli scoperti
                 COLL.forEach(c => {
@@ -622,14 +654,15 @@
                     const path = document.createElementNS(SVG_NS, "path");
                     path.setAttribute("d", `M ${pts}`);
                     path.setAttribute("fill", "none");
-                    path.setAttribute("stroke", "#2A241C");
-                    path.setAttribute("stroke-width", "1.5");
+                    path.setAttribute("stroke", ORO);
+                    path.setAttribute("stroke-width", "2");
                     path.setAttribute("marker-end", "url(#arrowhead)");
                     const edgeKey = `${c.nodo_genitore_id}-${c.nodo_figlio_id}`;
                     if (animEdgeSet && animEdgeSet.has(edgeKey)) {
                         path.classList.add("edge-new");
+                        if (spostati) path.style.animationDelay = "0.7s";
                     }
-                    edgesGroup.appendChild(path);
+                    aggiungi(path, n.id, figlio.id);
                 });
             }
         });
@@ -666,7 +699,7 @@
                 label.classList.add("scena-box__label");
                 label.setAttribute("x", 0); label.setAttribute("y", 0);
                 label.setAttribute("font-family", "JetBrains Mono, monospace");
-                label.setAttribute("font-size", "9");
+                label.setAttribute("font-size", "13");
                 label.setAttribute("letter-spacing", "0.08em");
                 label.textContent = `SCENA ${scena}`;
                 els = sceneEls[scena] = { rect, label };
@@ -684,8 +717,8 @@
             rect.setAttribute("stroke-width", isCorrente ? "1.5" : "1");
             rect.setAttribute("stroke-dasharray", isChiusa ? "none" : "4 3");
             rect.setAttribute("opacity", isChiusa ? "0.7" : "1");
-            label.style.transform = `translate(${bx + 8}px, ${by + 13}px)`;
-            label.setAttribute("fill", isCorrente ? "#9C7A3C" : "#3A322A");
+            label.style.transform = `translate(${bx + 12}px, ${by + 20}px)`;
+            label.setAttribute("fill", isCorrente ? ORO : "#6E5C3C");
         });
         Object.keys(sceneEls).forEach(k => {
             if (disegnate.has(Number(k))) return;
@@ -727,35 +760,54 @@
         return { x: x1 - PAD, y: y1 - PAD, w: x2 - x1 + PAD * 2, h: y2 - y1 + PAD * 2, rett };
     }
 
+    // Dove può stare la bacheca: tutto lo schermo, oppure di fianco o sopra alla
+    // lista "Da esaminare" e di fianco o sotto al biglietto degli spunti.
+    function areeLibere(W, H, lista, biglietto) {
+        const perLista = lista ? [{}, { x1: lista.x2 }, { y2: lista.y1 }] : [{}];
+        const perBiglietto = biglietto ? [{}, { x2: biglietto.x1 }, { y1: biglietto.y2 }] : [{}];
+        const aree = [];
+        perLista.forEach(a => perBiglietto.forEach(b => {
+            const area = Object.assign({ x1: 0, y1: 0, x2: W, y2: H }, a, b);
+            if (area.x2 - area.x1 >= W * 0.45 && area.y2 - area.y1 >= H * 0.25) aree.push(area);
+        }));
+        return aree;
+    }
+
     function aggiornaSVG(forceRefit) {
         if (pzInit && (!forceRefit || pzManuale)) return;
-        const animato = pzInit;
         const svgRect = svg.getBoundingClientRect();
+        // Scena "solo GIF": il grafo non ha misure, si riadatta all'uscita
+        if (!svgRect.width || !svgRect.height) return;
+        const animato = pzInit;
         const c = ingombroContenuto();
-        const adatta = larghezza => {
-            const s = Math.min(
-                larghezza      > 0 ? larghezza      / c.w : 1,
-                svgRect.height > 0 ? svgRect.height / c.h : 1,
-                1
-            );
+        const relativo = r => ({
+            x1: r.left - svgRect.left, y1: r.top - svgRect.top,
+            x2: r.right - svgRect.left, y2: r.bottom - svgRect.top
+        });
+        const lista = esploraBox.offsetWidth ? relativo(esploraBox.getBoundingClientRect()) : null;
+        const b = spunti.ingombro();
+        const biglietto = b ? relativo(b) : null;
+        const coperti = v => c.rett.filter(r => [lista, biglietto].some(o => o &&
+            v.tx + r.x1 * v.s < o.x2 && v.tx + r.x2 * v.s > o.x1 &&
+            v.ty + r.y1 * v.s < o.y2 && v.ty + r.y2 * v.s > o.y1)).length;
+        const adatta = area => {
+            const w = area.x2 - area.x1, h = area.y2 - area.y1;
+            const s = Math.min(w / c.w, h / c.h, SCALA_MAX);
             return {
                 s,
-                tx: (larghezza - c.w * s) / 2 - c.x * s,
-                ty: Math.max(0, (svgRect.height - c.h * s) / 2) - c.y * s
+                tx: area.x1 + (w - c.w * s) / 2 - c.x * s,
+                ty: area.y1 + Math.max(0, (h - c.h * s) / 2) - c.y * s
             };
         };
-        pz = adatta(svgRect.width);
-        // Se il biglietto degli spunti coprirebbe un indizio, la bacheca si
-        // stringe nello spazio libero alla sua sinistra (se ce n'è abbastanza)
-        const b = spunti.ingombro();
-        const libera = b ? b.left - svgRect.left : 0;
-        if (b && libera >= svgRect.width / 2 && c.rett.some(r =>
-            pz.tx + r.x2 * pz.s > libera && pz.ty + r.y1 * pz.s < b.bottom - svgRect.top))
-            pz = adatta(libera);
+        // Vince la vista che copre meno; a parità, la più grande
+        pz = areeLibere(svgRect.width, svgRect.height, lista, biglietto).map(adatta)
+            .map(v => ({ v, n: coperti(v) }))
+            .reduce((m, x) => (x.n < m.n || (x.n === m.n && x.v.s > m.v.s) ? x : m)).v;
         applyPZ(animato);
         // Un fit fatto su un grafo vuoto (es. pagina aperta sulla scena
         // lavagna) non vale: si rifà quando compare il primo nodo.
         pzInit = NODI.some(nodoDovrebbeEssereVisibile);
+        primoPiano.riposiziona();
     }
     spunti.suCambio = () => { if (pzInit) aggiornaSVG(true); };
 
@@ -778,7 +830,7 @@
 
     let frecceTimer = null;
 
-    function renderTutti(animNew, animRevealed, skipIds, animEdgeSet, recallIds) {
+    function renderTutti(animRevealed, animEdgeSet, recallIds) {
         const posPrecedenti = {};
         if (g) g.nodes().forEach(id => {
             const p = g.node(id);
@@ -795,27 +847,20 @@
 
         NODI.forEach(n => {
             if (!nodoDovrebbeEssereVisibile(n)) return;
-            if (skipIds && skipIds.has(n.id)) return;
             let animClass = null;
-            if (animNew && animNew.has(n.id)) animClass = "g-node-new";
-            else if (animRevealed && animRevealed.has(n.id)) animClass = "g-node-arriva";
+            if (animRevealed && animRevealed.has(n.id)) animClass = "g-node-arriva";
             else if (recallIds && recallIds.has(n.id)) animClass = "g-node-richiamato";
             const el = creaElementoNodo(n, animClass);
             if (!el) return;
-            // Chi arriva aspetta che gli altri gli abbiano fatto posto. Transizione
-            // inline oltre all'animazione: funziona anche con le animazioni del sito spente.
-            if (spostati && animClass) {
-                el.style.animationDelay = "0.45s";
-                el.style.opacity = "0";
-                setTimeout(() => {
-                    el.style.transition = "opacity 0.45s ease";
-                    el.style.opacity = "";
-                }, 450);
-            }
+            // Chi arriva aspetta che gli altri (e il riquadro) gli abbiano fatto posto
+            if (animClass) el.style.animationDelay = "0.45s";
+            // La carta c'è già, ma si vede solo quando il primo piano è atterrato
+            const inArrivo = primoPiano.attende(n.id);
+            if (inArrivo) el.style.opacity = "0";
             const prima = posPrecedenti[String(n.id)];
             const wrapped = prima ? avvolgiSpostamento(el, prima, g.node(String(n.id))) : el;
             nodesGroup.appendChild(wrapped);
-            if (el._ghostDaAggiungere) {
+            if (el._ghostDaAggiungere && !inArrivo) {
                 if (wrapped !== el) wrapped.appendChild(el._ghostDaAggiungere);
                 else ghostsDaAggiungere.push(el._ghostDaAggiungere);
             }
@@ -823,7 +868,7 @@
 
         ghostsDaAggiungere.forEach(gh => nodesGroup.appendChild(gh));
         disegnaScene();
-        disegnaFrecce(animEdgeSet);
+        disegnaFrecce(animEdgeSet, spostati);
         // Le frecce sono già nelle posizioni nuove: compaiono a spostamento finito
         clearTimeout(frecceTimer);
         if (spostati) {
@@ -853,13 +898,65 @@
     }
 
     // ----------------------------------------------------------------
-    // Utility
+    // Primo piano dell'indizio appena scoperto (indagini-primo-piano.js)
     // ----------------------------------------------------------------
+    const grafoBox = document.querySelector(".player-graph");
+    const lavagnaAperta = () => grafoBox.classList.contains("lavagna-aperta");
+    const primoPiano = window.IndaginiPrimoPiano.crea(document.getElementById("primoPiano"), {
+        arrivo: n => {
+            const pos = nodoDovrebbeEssereVisibile(n) && g.node(String(n.id));
+            if (!pos) return null;
+            const larghezza = n.tipo_speciale === "rivelazione" ? RIV_R * 2.3 : NODE_W;
+            return { x: pz.tx + pos.x * pz.s, y: pz.ty + pos.y * pz.s, larghezza: larghezza * pz.s };
+        },
+        suInizio: suonaScoperta,
+        suArrivo: mostraArrivata,
+    });
+    // La lavagna si apre anche col pulsante, senza passare dal polling: chi la
+    // sta guardando non deve vedere né il primo piano né il suo volo. Quando la
+    // chiude, il prossimo aspetta che se ne sia andata.
+    let lavagnaPrima = false;
+    new MutationObserver(() => {
+        if (lavagnaAperta() === lavagnaPrima) return;
+        lavagnaPrima = !lavagnaPrima;
+        if (lavagnaPrima) primoPiano.chiudi();
+        else primoPiano.attendi(1350);
+    }).observe(grafoBox, { attributes: true, attributeFilter: ["class"] });
+
+    function suonaScoperta(n) {
+        const sfx = window.INDAGINI_PLAYER_CONFIG.sfx;
+        if (n.tipo_speciale === "rivelazione") riproduciSfx(sfx.rivelazione);
+        else if (n.livello_sfx) riproduciSfx(sfx.livelloBase.replace("__LIVELLO__", n.livello_sfx));
+    }
+
+    // Il primo piano è atterrato (o è stato chiuso): compaiono la carta, i suoi
+    // fili e, per la rivelazione, il "?"
+    function mostraArrivata(id) {
+        const el = nodesGroup.querySelector(`.g-node[data-id="${id}"]`);
+        if (el) {
+            el.style.transition = "opacity 0.25s ease";
+            el.style.opacity = "";
+            if (el._ghostDaAggiungere) {
+                el.parentNode.appendChild(creaGhostQuery(g.node(String(id)), !movimentoRidotto(), RIV_R));
+            }
+        }
+        edgesGroup.querySelectorAll(`[data-a="${id}"], [data-b="${id}"]`).forEach(filo => {
+            if (primoPiano.attende(Number(filo.dataset.a)) || primoPiano.attende(Number(filo.dataset.b))) return;
+            filo.style.opacity = "";
+            filo.style.animationDelay = "";
+            filo.classList.add("edge-new");
+        });
+    }
+
     // ----------------------------------------------------------------
     // Render iniziale
     // ----------------------------------------------------------------
-    renderTutti(null, null, null, null, null);
+    renderTutti();
     aggiornaSfondoScena(scenaCorrente);
+    // I titoli sono impaginati con le misure di Fraunces: se arriva dopo, si rifanno
+    if (document.fonts) document.fonts.addEventListener("loadingdone", e => {
+        if (e.fontfaces.some(f => f.family.includes("Fraunces"))) renderTutti();
+    });
 
     // ----------------------------------------------------------------
     // Lavagna indizi (indagini-lavagna.js)
@@ -878,15 +975,21 @@
     // ----------------------------------------------------------------
     let pollingAttivo = true;
     let ultimoStatoTesto = null;
+    let giriPartiti = 0, ultimoGiroLetto = 0;
 
     async function poll() {
         if (!pollingAttivo || document.hidden) return;
+        const giro = ++giriPartiti;
         try {
             const resp = await fetch(window.INDAGINI_PLAYER_CONFIG.endpoints.statoPlayer);
             if (!resp.ok) return;
             // Risposta identica alla precedente (anche un 304 servito dalla
             // cache del browser): niente da ridisegnare.
             const testo = await resp.text();
+            // Con la rete lenta una risposta vecchia può arrivare dopo quella nuova:
+            // ritirerebbe l'indizio appena mostrato, per poi scoprirlo da capo
+            if (giro < ultimoGiroLetto) return;
+            ultimoGiroLetto = giro;
             if (testo === ultimoStatoTesto) return;
             ultimoStatoTesto = testo;
             const data = JSON.parse(testo);
@@ -904,8 +1007,8 @@
             if (data.scene_gifs) {
                 SCENE_GIFS = data.scene_gifs;
             }
-            aggiornaPuntiInteresse(data.punti_interesse);
-            aggiornaSoloGif(data.solo_gif);
+            const listaCambiata = aggiornaPuntiInteresse(data.punti_interesse);
+            const soloGifCambiata = aggiornaSoloGif(data.solo_gif);
             if (data.solo_gif && nodoDetailId !== null) chiudiDettaglio();
             orologio.aggiorna(data.orologio, data.scena_corrente);
             alba.aggiorna(data.alba);
@@ -948,18 +1051,20 @@
             lavagna.aggiorna(data.lavagna, NODI.filter(n => nuoviScopertiIds.has(n.id)));
 
             // Aggiorna stato sipario indipendentemente dal resto
-            const siparioOverlay = document.getElementById("siparioOverlay");
-            if (data.sipario_aperto) {
-                if (siparioOverlay.classList.contains("attivo")) {
-                    siparioOverlay.classList.remove("attivo");
-                }
-            } else {
-                if (!siparioOverlay.classList.contains("attivo")) {
-                    siparioOverlay.classList.add("attivo");
-                }
-            }
+            const siparioPrima = !siparioOverlay.classList.contains("attivo");
+            siparioOverlay.classList.toggle("attivo", !data.sipario_aperto);
 
-            if (!cambiato) return;
+            // Primo piano: chi era in onda lascia la scena se cambia o si copre.
+            // Se si sta scoprendo adesso, il prossimo aspetta che si veda.
+            const scenaVisibile = data.sipario_aperto && !data.solo_gif && !lavagnaAperta();
+            if (!scenaVisibile || nuovaScena !== scenaCorrente) primoPiano.chiudi();
+            if (data.sipario_aperto && !siparioPrima) primoPiano.attendi(2000);
+
+            if (!cambiato) {
+                if (listaCambiata || soloGifCambiata) aggiornaSVG(true);
+                return;
+            }
+            if (appenaScoperti.size || nuovaScena !== scenaCorrente) pzManuale = false;
 
             // Salva stato precedente
             const statiPrecedenti = Object.assign({}, statiCorrente);
@@ -970,34 +1075,25 @@
             statiCorrente = ricalcolaStati(scopertiIds, scenaCorrente);
 
             // Calcola animazioni
-            const animNew = new Set();
             const animRevealed = new Set();
             const animEdgeSet = new Set();
             const recallIds = new Set();
-            let idRivelazioneAnimata = null;
+
+            // Suono e primo piano li decide solo l'essere appena scoperto: vale anche
+            // per un indizio di una scena successiva a quella in corso.
+            primoPiano.tieni(scopertiIds);
+            const nuovi = NODI.filter(n => appenaScoperti.has(n.id));
+            const inPrimoPiano = scenaVisibile ? primoPiano.accoda(nuovi) : new Set();
+            nuovi.forEach(n => {
+                if (inPrimoPiano.has(n.id)) return;
+                animRevealed.add(n.id);
+                suonaScoperta(n);
+            });
 
             NODI.forEach(n => {
                 const id = n.id;
                 const vecchio = statiPrecedenti[id];
                 const nuovo = statiCorrente[id];
-
-                // Nodi che appaiono per la prima volta (cambio scena)
-                if (vecchio === "ASSENTE" && nuovo === "SCOPERTO") {
-                    animNew.add(id);
-                }
-                // Nodi appena scoperti
-                else if (vecchio !== "SCOPERTO" && nuovo === "SCOPERTO" && appenaScoperti.has(id)) {
-                    const nodoSfx = nodoById[id];
-                    if (nodoSfx && nodoSfx.tipo_speciale === "rivelazione") {
-                        idRivelazioneAnimata = id;
-                        riproduciSfx(window.INDAGINI_PLAYER_CONFIG.sfx.rivelazione);
-                    } else {
-                        animRevealed.add(id);
-                        if (nodoSfx && nodoSfx.livello_sfx) {
-                            riproduciSfx(window.INDAGINI_PLAYER_CONFIG.sfx.livelloBase.replace("__LIVELLO__", nodoSfx.livello_sfx));
-                        }
-                    }
-                }
 
                 // Detecta archi che diventano "reali" e nodi richiamati
                 if (nuovo === "SCOPERTO" && vecchio !== "SCOPERTO") {
@@ -1027,34 +1123,12 @@
                 }
             });
 
-            // Render con animazioni
-            if (idRivelazioneAnimata !== null) {
-                renderTutti(animNew, animRevealed, new Set([idRivelazioneAnimata]), animEdgeSet, recallIds);
-                const rivPos = g.node(String(idRivelazioneAnimata));
-                if (rivPos) {
-                    const rivN = nodoById[idRivelazioneAnimata];
-                    const gEl = document.createElementNS(SVG_NS, "g");
-                    gEl.classList.add("g-node");
-                    gEl.dataset.id = idRivelazioneAnimata;
-                    // Crea un rettangolo iniziale da "esplodere"
-                    const rx = rivPos.x - NODE_W / 2, ry = rivPos.y - NODE_H / 2;
-                    const rectPh = document.createElementNS(SVG_NS, "rect");
-                    rectPh.setAttribute("x", rx); rectPh.setAttribute("y", ry);
-                    rectPh.setAttribute("width", NODE_W); rectPh.setAttribute("height", NODE_H);
-                    rectPh.setAttribute("rx", 4);
-                    rectPh.setAttribute("fill", "#3D0F0F"); rectPh.setAttribute("stroke", "#8A3A3A");
-                    rectPh.setAttribute("stroke-width", "1.5");
-                    rectPh.classList.add("riv-locked-rect");
-                    gEl.appendChild(rectPh);
-                    nodesGroup.appendChild(gEl);
-                    animaRivelazione(gEl, rivPos, rivN);
-                }
-            } else {
-                renderTutti(animNew, animRevealed, null, animEdgeSet, recallIds);
-            }
+            renderTutti(animRevealed, animEdgeSet, recallIds);
+            primoPiano.avvia();
 
         } catch (e) {
             console.warn("Polling error:", e);
+            primoPiano.avvia(); // chi era già in coda non deve restare nascosto ad aspettare
         }
     }
 

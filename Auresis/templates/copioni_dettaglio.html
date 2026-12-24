@@ -250,6 +250,11 @@
         text-overflow: ellipsis;
         max-width: 150px;
     }
+    .audio-widget-sfuma {
+        flex: none; margin: 0 8px 0 auto; padding: 3px 7px; border-radius: 4px; cursor: pointer;
+        border: 1px solid var(--ink-line); background: none; color: var(--bone-dim); font-size: 0.7rem;
+    }
+    .audio-widget-sfuma:hover { color: var(--bone); border-color: var(--gold, #9C7A3C); }
     .audio-widget-close {
         background: none;
         border: none;
@@ -306,6 +311,7 @@
         padding: 8px; border-radius: 6px; cursor: pointer; font-weight: bold;
         border: 1px solid var(--ink-line); background: transparent; color: var(--bone);
     }
+    .mus[inert] { opacity: 0.5; }
     .mus-prosegui:disabled { opacity: 0.35; cursor: default; }
     .mus-prosegui--attivo { background: #a8382c; border-color: #a8382c; color: #fff; animation: mus-pulsa 1.2s ease-in-out infinite; }
     @keyframes mus-pulsa { 50% { box-shadow: 0 0 0 4px rgba(168, 56, 44, 0.25); } }
@@ -344,6 +350,16 @@
         .page-header { flex-wrap: wrap; align-items: center; }
         .copione-col-left { display: none; }
         .copione-flex-layout { justify-content: flex-start; }
+        /* La colonna sparisce, ma i comandi della musica no: senza, un brano
+           avviato qui si potrebbe fermare solo ricaricando la pagina. */
+        .copione-flex-layout .copione-col-left,
+        .copione-flex-layout .copione-audio-wrapper { display: contents; }
+        .soundboard-panel { display: none; }
+        #audio-player-widget {
+            position: fixed; right: 12px; bottom: 12px; z-index: 60;
+            width: min(290px, calc(100vw - 24px)); min-height: 0; padding: 12px;
+            background: var(--ink-raised);
+        }
     }
     
     @media (max-width: 800px) {
@@ -423,6 +439,8 @@
         border-color: var(--gold, #c9a35c);
         background: rgba(201, 163, 92, 0.13);
     }
+    .sb-slot.sb-slot--attivo .sb-play-icon { color: var(--gold, #c9a35c); }
+    .sb-slot.sb-slot--errore { border-color: #a8382c; }
     .sb-nome {
         font-size: 0.6rem;
         line-height: 1.25;
@@ -696,6 +714,7 @@
             <div id="audio-player-widget" style="margin-top: 12px;">
                 <div class="audio-widget-header">
                     <span class="audio-widget-title" id="audio-widget-title" title="">Titolo Traccia</span>
+                    <button type="button" class="audio-widget-sfuma" id="audio-widget-sfuma" title="Abbassa fino al silenzio, poi chiude">Sfuma e ferma</button>
                     <button class="audio-widget-close" id="audio-widget-close" title="Chiudi e ferma">×</button>
                 </div>
                 <div id="audio-widget-content">
@@ -774,6 +793,9 @@
     let tutteTracce = [];
     let bucketError = false; // true = errore di connessione, false = OK (anche se vuoto)
     let dropdownAperto = null;
+    // Effetti in corso: slot -> Audio. Stanno fuori dal riquadro della musica, che
+    // così continua (più bassa) e non si ferma quando se ne preme uno.
+    const effetti = new Map();
 
     // ── Salvataggio ──────────────────────────────────────────────────
     function salva() {
@@ -828,6 +850,7 @@
                 btnRimuovi.addEventListener('click', (e) => {
                     e.stopPropagation();
                     chiudiDropdown();
+                    fermaEffetto(i);
                     slots[i] = null;
                     salva();
                     renderGriglia();
@@ -853,6 +876,7 @@
             }
 
             grid.appendChild(slot);
+            segnaSlot(i);
         });
     }
 
@@ -973,6 +997,7 @@
 
             item.addEventListener('click', () => {
                 if (slotTarget !== null) {
+                    fermaEffetto(slotTarget);
                     slots[slotTarget] = t; // salva {name, file, url}
                     salva();
                     renderGriglia();
@@ -985,82 +1010,134 @@
     }
 
     // ── Riproduzione (URL diretto dal bucket Supabase) ────────────────
-    function riproduci(traccia, slotIdx) {
-        const widget = document.getElementById('audio-player-widget');
-        const widgetTitle = document.getElementById('audio-widget-title');
-        const widgetContent = document.getElementById('audio-widget-content');
+    const VOLUME_EFFETTI = 0.4;
 
-        widgetTitle.textContent = traccia.name;
-        widgetTitle.title = traccia.name;
-        widgetContent.innerHTML = '';
+    // Secondo clic sulla stessa casella = stop
+    function riproduci(traccia, i) {
+        if (effetti.has(i)) { fermaEffetto(i); return; }
+        const audio = new Audio();
+        effetti.set(i, audio);
+        const fine = () => { if (effetti.get(i) === audio) fermaEffetto(i); };
+        const errore = () => {
+            if (effetti.get(i) !== audio) return; // fermato a mano: play() rifiuta anche in quel caso
+            fermaEffetto(i);
+            segnaSlot(i, true);
+        };
+        // La musica si abbassa quando l'effetto si sente davvero, non mentre si scarica
+        audio.addEventListener('playing', () => { audio._suona = true; abbassaMusica(); });
+        // Rete caduta a metà effetto: tace anche lui, la musica non resta bassa ad aspettarlo
+        audio.addEventListener('waiting', () => { audio._suona = false; abbassaMusica(); });
+        audio.addEventListener('ended', fine);
+        audio.addEventListener('pause', fine); // anche dai tasti multimediali della tastiera
+        audio.addEventListener('error', errore);
+        audio.volume = VOLUME_EFFETTI;
+        audio.src = traccia.url || '';
+        segnaSlot(i);
+        audio.play().catch(errore);
+    }
 
-        if (traccia.url) {
-            const audio = document.createElement('audio');
-            audio.controls = true;
-            audio.volume = 0.4;
-            audio.autoplay = true;
-            audio.loop = false;
-            audio.src = traccia.url;
-            widgetContent.appendChild(audio);
-        } else {
-            widgetContent.innerHTML = '<span style="font-size:0.8rem;color:var(--bone-dim)">URL non valido.</span>';
-        }
+    function fermaEffetto(i) {
+        const audio = effetti.get(i);
+        if (!audio) return;
+        effetti.delete(i);
+        audio._suona = false;
+        audio.pause();
+        segnaSlot(i);
+        abbassaMusica();
+    }
 
-        // Evidenzia slot attivo, deseleziona gli altri
-        document.querySelectorAll('.sb-slot').forEach(s => s.classList.remove('sb-slot--attivo'));
-        const el = document.querySelector(`.sb-slot[data-idx="${slotIdx}"]`);
-        if (el) el.classList.add('sb-slot--attivo');
+    // Torna su solo quando è finito l'ultimo effetto
+    function abbassaMusica() {
+        if (window.MusicaPlayer) window.MusicaPlayer.abbassa([...effetti.values()].some(a => a._suona));
+    }
 
-        widget.style.display = 'flex';
+    // Casella accesa finché il suo effetto suona
+    function segnaSlot(i, errore = false) {
+        const el = document.querySelector(`.sb-slot[data-idx="${i}"]`);
+        if (!el || !slots[i]) return;
+        const suona = effetti.has(i);
+        el.classList.toggle('sb-slot--attivo', suona);
+        el.classList.toggle('sb-slot--errore', errore);
+        el.title = errore ? 'Effetto non riproducibile' : (suona ? 'Clicca per fermarlo' : '');
+        el.querySelector('.sb-play-icon').textContent = suona ? '■' : '▶';
     }
 
     // ── Init ─────────────────────────────────────────────────────────
     renderGriglia();
     fetchTracce(); // pre-carica in background per un modale reattivo
 
-    // Espone la funzione per resettare lo slot attivo (usata dal close handler del widget)
-    window._sbResetSlotAttivo = function() {
-        document.querySelectorAll('.sb-slot').forEach(s => s.classList.remove('sb-slot--attivo'));
-    };
-
-    // ── Fallback close widget (attivo solo se lo script heading_list non è caricato) ──
-    // Questo garantisce che il pulsante × funzioni anche sui copioni senza scene.
-    document.addEventListener('DOMContentLoaded', () => {
-        const closeBtn = document.getElementById('audio-widget-close');
-        if (closeBtn && !closeBtn._hasListener) {
-            closeBtn._hasListener = true;
-            closeBtn.addEventListener('click', () => {
-                const widget = document.getElementById('audio-player-widget');
-                if (widget) { widget.style.display = 'none'; }
-                const content = document.getElementById('audio-widget-content');
-                if (content) { content.innerHTML = ''; }
-                window._sbResetSlotAttivo();
-            });
-        }
-    });
-
 })();
 </script>
 {% endif %}
 
-<script>
-    document.addEventListener('DOMContentLoaded', () => {
-        const closeBtn = document.getElementById('audio-widget-close');
-        if (closeBtn && !closeBtn._hasListener) {
-            closeBtn._hasListener = true;
-            closeBtn.addEventListener('click', () => {
-                const widget = document.getElementById('audio-player-widget');
-                if (widget) { widget.style.display = 'none'; }
-                const content = document.getElementById('audio-widget-content');
-                if (content) { content.innerHTML = ''; }
-                if (typeof window._sbResetSlotAttivo === 'function') window._sbResetSlotAttivo();
-            });
-        }
-    });
-</script>
-
 <script src="{{ url_for('static', filename='musica-player.js') }}"></script>
 <script src="{{ url_for('static', filename='musica-youtube.js') }}"></script>
+
+{% if not modalita_giocatrice %}
+<script>
+// Questa è la pagina che suona: cambiarla spegne tutto in diretta. Finché c'è un
+// brano o un effetto in corso, i link che porterebbero via si aprono in una scheda nuova.
+(function () {
+    const BACKUP = '{{ url_for('esporta_backup') }}'; // è un download, anche se il link non lo dice
+    let staScaricando = false;
+
+    const brani = () => Array.from(document.getElementById('audio-widget-content').children);
+    function musicaInCorso() {
+        return brani().some(el => el._player && el._player.inPlay);
+    }
+    // Conta anche un brano che si sta ancora caricando: sta per partire
+    function suona() {
+        return musicaInCorso() || brani().some(el => el._chiave && !el._player) || !!document.querySelector('.sb-slot--attivo');
+    }
+    function portaVia(a) {
+        if ((a.target && a.target !== '_self') || a.hasAttribute('download')) return false;
+        if (!/^https?:$/.test(a.protocol) || a.pathname === BACKUP) return false;
+        const stessaPagina = a.origin === location.origin && a.pathname === location.pathname && a.search === location.search;
+        return !(stessaPagina && a.href.includes('#'));
+    }
+
+    // In cattura su window, e anche alla pressione del mouse: il menu laterale (base.html)
+    // non deve credere che si stia cambiando pagina, altrimenti resta aperto.
+    ['pointerdown', 'mousedown', 'click'].forEach(tipo => window.addEventListener(tipo, (e) => {
+        if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        const a = e.target.closest('a[href]');
+        if (!a || !suona()) return;
+        if (!portaVia(a)) {
+            if (tipo === 'click' && a.pathname === BACKUP) {
+                staScaricando = true;
+                setTimeout(() => { staScaricando = false; }, 1000);
+            }
+            return;
+        }
+        e.stopPropagation();
+        if (tipo !== 'click') return;
+        e.preventDefault();
+        const chiudiPalette = a.closest('#commandPalette') && document.querySelector('#commandPalette [data-command-close]');
+        if (chiudiPalette) chiudiPalette.click();
+        const chiudiMenu = document.querySelector('.sidebar-backdrop.is-visible'); // menu aperto sul telefono
+        if (chiudiMenu) chiudiMenu.click();
+        window.open(a.href, '_blank', 'noopener');
+    }, true));
+
+    // Invio in Ctrl+K cambia pagina senza passare da un clic: ce lo facciamo passare
+    window.addEventListener('keydown', (e) => {
+        const palette = document.getElementById('commandPalette');
+        if (e.key !== 'Enter' || !palette || palette.hidden || !suona()) return;
+        const voce = palette.querySelector('.command-palette__item.is-active:not([hidden])');
+        if (!voce) return;
+        e.preventDefault();
+        e.stopPropagation();
+        voce.click();
+    }, true);
+
+    window.addEventListener('beforeunload', (e) => {
+        if (staScaricando || !musicaInCorso()) return;
+        e.preventDefault();
+        e.returnValue = '';
+    });
+})();
+</script>
+{% endif %}
 
 {% if heading_list %}
 
@@ -1274,16 +1351,22 @@
         const audioWidgetClose = document.getElementById('audio-widget-close');
 
         if (audioWidgetClose) {
-            audioWidgetClose._hasListener = true;
             audioWidgetClose.addEventListener('click', () => {
                 audioWidget.style.display = 'none';
-                audioWidgetContent.innerHTML = ''; // Ferma la riproduzione
-                // Rimuove evidenziazione slot soundboard
-                if (typeof window._sbResetSlotAttivo === 'function') window._sbResetSlotAttivo();
+                audioWidgetContent.innerHTML = ''; // Ferma la musica, non gli effetti della soundboard
             });
         }
 
-        const VOLUME_MUSICA = 0.3; // Volume iniziale delle musiche consigliate (30%)
+        // Volume delle musiche: l'ultimo scelto a mano in questo browser, altrimenti 30%.
+        // Il silenzio non si ricorda: il brano dopo sembrerebbe rotto.
+        const CHIAVE_VOLUME = 'musica_volume';
+        function volumeScelto() {
+            const v = parseFloat(localStorage.getItem(CHIAVE_VOLUME));
+            return v > 0 && v <= 1 ? v : 0.3;
+        }
+        function ricordaVolume(v) {
+            if (v > 0) localStorage.setItem(CHIAVE_VOLUME, String(v));
+        }
 
         // ── Dissolvenza incrociata tra musiche ──────────────────────────
         // Ogni player musicale espone la stessa interfaccia (volume 0–1) sia per
@@ -1303,7 +1386,7 @@
             const passi = Math.round(DURATA_DISSOLVENZA / 50);
             let passo = 0;
             musica.timerSfumatura = setInterval(() => {
-                // Player chiuso nel frattempo (× o soundboard): si ferma tutto
+                // Player chiuso nel frattempo (×): si ferma tutto
                 if (!musica.el.isConnected) { fermaSfumatura(musica); return; }
                 passo++;
                 musica.setVolume(da + (a - da) * passo / passi);
@@ -1321,7 +1404,7 @@
             let inUscita = false;
             Array.from(audioWidgetContent.children).forEach(el => {
                 const musica = el._musica;
-                if (musica && musica.inUscita) { inUscita = true; return; }
+                if (musica && musica.inUscita) { inUscita = true; el.style.display = 'none'; return; }
                 if (musica && musica.inRiproduzione()) {
                     inUscita = true;
                     musica.inUscita = true;
@@ -1334,14 +1417,24 @@
             return inUscita;
         }
 
-        // Avvia la nuova musica: in dissolvenza se ce n'è un'altra che sta sfumando, altrimenti subito al volume di default
+        // «Sfuma e ferma»: resta in vista, ma senza comandi, finché non tace
+        document.getElementById('audio-widget-sfuma').addEventListener('click', () => {
+            const el = Array.from(audioWidgetContent.children).find(x => x.style.display !== 'none');
+            if (!el || el.inert) return;
+            sgomberaWidget();
+            colonnaAttiva = null;
+            el.style.display = '';
+            el.inert = true;
+        });
+
+        // Avvia la nuova musica: in dissolvenza se ce n'è un'altra che sta sfumando, altrimenti subito al volume scelto
         function avviaMusica(musica, conDissolvenza) {
             musica.el._musica = musica;
             if (conDissolvenza) {
                 musica.setVolume(0);
-                sfuma(musica, 0, VOLUME_MUSICA);
+                sfuma(musica, 0, volumeScelto());
             } else {
-                musica.setVolume(VOLUME_MUSICA);
+                musica.setVolume(volumeScelto());
             }
         }
 
@@ -1353,22 +1446,24 @@
         const MP = window.MusicaPlayer;
         let colonnaAttiva = null; // {player, el} del brano che sta suonando (non quello in dissolvenza)
 
-        // Chiunque svuoti il widget (×, soundboard, nuova traccia) toglie l'elemento
+        // Chiunque svuoti il widget (×, fine dissolvenza, nuova traccia) toglie l'elemento
         // dal DOM: è lì che si spegne davvero l'audio, che altrimenti continuerebbe.
         new MutationObserver((mutazioni) => {
             mutazioni.forEach(m => m.removedNodes.forEach(n => {
                 if (n._player) n._player.distruggi();
                 if (colonnaAttiva && colonnaAttiva.el === n) colonnaAttiva = null;
             }));
+            if (!audioWidgetContent.children.length) audioWidget.style.display = 'none';
         }).observe(audioWidgetContent, { childList: true });
 
         function escHtml(t) {
             return String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         }
 
-        function avviaColonnaSonora(src, marcatori, conDissolvenza) {
+        function avviaColonnaSonora(chiave, src, marcatori, conDissolvenza) {
             const el = document.createElement('div');
             el.className = 'mus';
+            el._chiave = chiave;
             el.innerHTML = '<div class="mus-caricamento">Caricamento brano…</div>';
             audioWidgetContent.appendChild(el);
             colonnaAttiva = null;
@@ -1387,20 +1482,23 @@
                 }, conDissolvenza);
                 player.play();
             }, (err) => {
+                el._chiave = null; // ricliccando si riprova
                 if (el.isConnected) el.innerHTML = '<div class="mus-caricamento">Impossibile caricare il brano: ' + escHtml(err.message) + '</div>';
             });
         }
 
         // Il video resta nel primo figlio di `el` e non va più toccato: spostarlo o
         // riscriverlo lo ricaricherebbe. I comandi stanno sotto, in .mus-corpo.
-        function avviaColonnaYouTube(videoId, inizio, marcatori, conDissolvenza) {
+        function avviaColonnaYouTube(chiave, videoId, inizio, marcatori, conDissolvenza) {
             const el = document.createElement('div');
             el.className = 'mus mus--youtube';
+            el._chiave = chiave;
             el.innerHTML = '<div class="mus-video"></div><div class="mus-corpo"><div class="mus-caricamento">Caricamento video…</div></div>';
             audioWidgetContent.appendChild(el);
             colonnaAttiva = null;
             const corpo = el.querySelector('.mus-corpo');
             const errore = (err) => {
+                el._chiave = null; // ricliccando si riprova
                 if (!el.isConnected) return;
                 let avviso = el.querySelector('.mus-errore');
                 if (!avviso) {
@@ -1413,8 +1511,15 @@
                 if (attesa) attesa.remove();
             };
 
+            // Trascinando la barra di YouTube arrivano anche i valori intermedi: conta l'ultimo
+            let attesaVolume = null;
+            const onVolume = (v) => {
+                clearTimeout(attesaVolume);
+                attesaVolume = setTimeout(() => ricordaVolume(v), 600);
+            };
+
             MP.creaYouTube(el.querySelector('.mus-video'), {
-                videoId, inizio, marcatori, volume: 0, onErrore: errore,
+                videoId, inizio, marcatori, volume: 0, onErrore: errore, onVolume,
             }).then((player) => {
                 el._player = player;
                 costruisciWidgetMusica(el, player, MP.ondaPiatta(), corpo);
@@ -1470,14 +1575,15 @@
                 fermaSfumatura(el._musica);
                 player.setVolume(parseFloat(slider.value));
             });
+            slider.addEventListener('change', () => ricordaVolume(parseFloat(slider.value)));
             const btnMuto = el.querySelector('.mus-muto');
             const percento = el.querySelector('.mus-percento');
             if (btnMuto) {
-                let prima = VOLUME_MUSICA;
+                let prima = volumeScelto();
                 btnMuto.addEventListener('click', () => {
                     const sfumava = fermaSfumatura(el._musica);
                     const v = player.getVolume();
-                    if (v > 0) prima = sfumava ? VOLUME_MUSICA : v; // a metà dissolvenza v è solo di passaggio
+                    if (v > 0) prima = sfumava ? volumeScelto() : v; // a metà dissolvenza v è solo di passaggio
                     player.setVolume(v > 0 ? 0 : prima);
                 });
             }
@@ -1590,6 +1696,13 @@
         })();
         {% endif %}
 
+        // Col mouse il fuoco non resta sui comandi della musica: Spazio deve scorrere il
+        // testo, non ripremere il brano, la pausa o Prosegui
+        document.body.addEventListener('click', (e) => {
+            const btn = e.detail > 0 && e.target.closest('.btn-inline-audio, .btn-inline-cue, #audio-widget-content button');
+            if (btn) btn.blur();
+        });
+
         // Usiamo l'event delegation globale così il click funziona anche sui cloni generati in Modalità Scene
         document.body.addEventListener('click', function(e) {
             const btn = e.target.closest('.btn-inline-audio:not(.btn-audio-not-found)');
@@ -1601,6 +1714,15 @@
             const nome = btn.dataset.audioNome;
             const startTime = btn.dataset.audioStart || 0;
 
+            // Il brano già in corso non riparte da capo; se è in pausa riprende
+            const chiave = [tipo, ytId || btn.dataset.audioSrc, Number(startTime) || 0].join('|');
+            const inCorso = Array.from(audioWidgetContent.children)
+                .find(el => el._chiave === chiave && !(el._musica && el._musica.inUscita));
+            if (inCorso) {
+                if (inCorso._player && !inCorso._player.inPlay) inCorso._player.play();
+                return;
+            }
+
             audioWidgetTitle.textContent = nome;
             audioWidgetTitle.title = nome;
             const conDissolvenza = sgomberaWidget();
@@ -1609,12 +1731,12 @@
             try { marcatori = JSON.parse(btn.dataset.audioMarcatori || '[]'); } catch (err) { /* nessuno */ }
 
             if (tipo === 'youtube' && ytId && MP && MP.creaYouTube) {
-                avviaColonnaYouTube(ytId, Number(startTime) || 0, marcatori, conDissolvenza);
+                avviaColonnaYouTube(chiave, ytId, Number(startTime) || 0, marcatori, conDissolvenza);
             } else if (tipo === 'file' && btn.dataset.audioSrc && window.MusicaPlayer) {
                 // Sblocca l'audio dentro il click: download e decodifica arrivano dopo,
                 // fuori dal gesto, e Safari altrimenti potrebbe restare muto.
                 MP.contesto().resume();
-                avviaColonnaSonora(btn.dataset.audioSrc, marcatori, conDissolvenza);
+                avviaColonnaSonora(chiave, btn.dataset.audioSrc, marcatori, conDissolvenza);
             } else {
                 audioWidgetContent.insertAdjacentHTML('beforeend', '<span style="font-size: 0.8rem; color: var(--ink-light);">Sorgente audio non valida.</span>');
             }

@@ -23,7 +23,8 @@
                 Aperto{% else %}🎭 Sipario{% endif %}
             </button>
             {% endif %}
-            <button class="btn btn--compact" hidden id="avanzaBtn" onclick="avanzaScena()">Avanza →</button>
+            <button class="btn btn--compact" hidden id="indietroBtn" onclick="vaiAScena(this)">← Indietro</button>
+            <button class="btn btn--compact" hidden id="avanzaBtn" onclick="vaiAScena(this)">Avanza →</button>
             <form method="POST" action="{{ url_for('indagini.indagini_reset', indagine_id=indagine.id) }}"
                   onsubmit="return confirm('Sei sicuro? La cronologia attuale verrà archiviata e si ripartirà da zero.');">
                 <button class="btn btn--danger btn--compact" type="submit">↺ Nuova run</button>
@@ -49,6 +50,7 @@
                 </defs>
                 <g id="liveG"></g>
             </svg>
+            <p class="live-avviso" id="liveAvviso" role="alert" hidden></p>
             <aside class="player-esplora player-esplora--master" id="liveEsplora" hidden>
                 <div class="player-esplora__testa">
                     <p class="player-esplora__titolo">Da esaminare</p>

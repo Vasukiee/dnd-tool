@@ -12,10 +12,9 @@
 <div class="player-wrapper">
     <!-- HEADER MINIMALE -->
     <div class="player-header">
-        <h1 class="player-header__title">{{ indagine.titolo }}</h1>
+        <h1 class="player-header__title"><a href="{{ url_for('indagini.lista_indagini') }}" title="Torna alle indagini">{{ indagine.titolo }}</a></h1>
         <span class="player-header__badge">bacheca indizi</span>
         <button class="player-header__lavagna" id="lavagnaBottone" type="button" aria-pressed="false">🧵 Lavagna</button>
-        <div class="player-header__pulse" title="Aggiornamento live attivo"></div>
     </div>
 
     <!-- GRAFO + PANNELLO DETTAGLIO -->
@@ -28,8 +27,11 @@
             <div class="graph-scene-sole" aria-hidden="true"></div>
             <svg id="playerSvg">
                 <defs>
-                    <marker id="arrowhead" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
-                        <polygon points="0 0, 8 3, 0 6" fill="#2A241C"/>
+                    <marker id="arrowhead" markerWidth="6" markerHeight="5" refX="6" refY="2.5" orient="auto">
+                        <polygon points="0 0, 6 2.5, 0 5" fill="#C9A35C"/>
+                    </marker>
+                    <marker id="arrowhead-aperta" markerWidth="6" markerHeight="5" refX="6" refY="2.5" orient="auto">
+                        <polygon points="0 0, 6 2.5, 0 5" fill="#9C7A3C" opacity="0.45"/>
                     </marker>
                     <marker id="arrowhead-ghost" markerWidth="7" markerHeight="5" refX="7" refY="2.5" orient="auto">
                         <polygon points="0 0, 7 2.5, 0 5" fill="#5A1F1F" opacity="0.5"/>
@@ -79,6 +81,9 @@
 
             <!-- Orologio di scena: solo nelle scene che lo prevedono -->
             <div class="orologio-scena" id="orologioScena" hidden aria-hidden="true"></div>
+
+            <!-- Primo piano dell'indizio appena scoperto, che poi vola nel grafo -->
+            <div class="primo-piano" id="primoPiano" aria-live="polite"></div>
         </div>
         <div class="player-detail" id="playerDetail">
             <button class="player-detail__close" id="playerDetailClose" title="Chiudi (×)">×</button>
@@ -87,7 +92,7 @@
     </div>
 </div>
 
-<div class="sipario-black-overlay" id="siparioOverlay">
+<div class="sipario-black-overlay{{ '' if sipario_aperto else ' attivo' }}" id="siparioOverlay">
     <div class="sipario-black-overlay__mark">
         <span>Interludio</span>
         <strong>Sipario chiuso</strong>
@@ -122,6 +127,7 @@
 <script src="{{ url_for('static', filename='indagini-lavagna.js') }}"></script>
 <script src="{{ url_for('static', filename='indagini-orologio.js') }}"></script>
 <script src="{{ url_for('static', filename='indagini-spunti.js') }}"></script>
+<script src="{{ url_for('static', filename='indagini-primo-piano.js') }}"></script>
 <script src="{{ url_for('static', filename='indagini-player.js') }}"></script>
 
 {% endblock %}

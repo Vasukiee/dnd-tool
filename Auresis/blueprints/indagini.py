@@ -888,6 +888,7 @@ def indagini_player(indagine_id):
     alba = _alba_player(indagine_id, cronologia_attiva)
     nodi = _redigi_nodi_non_scoperti(_merge_sblocco_in_nodi(nodi, stati_sblocco))
     scoperti_ids = [nid for nid, stato in stati_sblocco.items() if stato.get("scoperto")]
+    sipario_aperto = cronologia_attiva.get("sipario_aperto", False) if cronologia_attiva else False
     scene_gifs = _scene_gifs_display(indagine_id)
     scene_gifs_str = {str(k): v for k, v in scene_gifs.items()}
     graph_data = _json_per_script(_spegni_hud_se_solo_gif(indagine_id, scena_corrente_val, {
@@ -895,7 +896,7 @@ def indagini_player(indagine_id):
         "collegamenti": collegamenti,
         "scoperti_ids": scoperti_ids,
         "scena_corrente": scena_corrente_val,
-        "sipario_aperto": cronologia_attiva.get("sipario_aperto", False) if cronologia_attiva else False,
+        "sipario_aperto": sipario_aperto,
         "scene_gifs": scene_gifs_str,
         "punti_interesse": punti_interesse,
         "orologio": orologio,
@@ -907,6 +908,7 @@ def indagini_player(indagine_id):
         "indagini_player.html",
         indagine=indagine,
         graph_data=graph_data,
+        sipario_aperto=sipario_aperto,
         puo_gestire_lavagna=utente_e_master(),
     )
 

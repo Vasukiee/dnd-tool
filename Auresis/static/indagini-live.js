@@ -38,12 +38,16 @@
     // Pannello dettaglio nodo
     // ----------------------------------------------------------------
     let nodoDetailId = null;
+    let statoDettaglio = null; // stato del nodo quando il pannello è stato scritto
     const detailPanel  = document.getElementById("liveDetail");
     const detailInner  = document.getElementById("liveDetailInner");
     const detailClose  = document.getElementById("liveDetailClose");
 
-    function apriDettaglio(n) {
+    function apriDettaglio(nodoId) {
+        const n = nodoById[nodoId];
         nodoDetailId = n.id;
+        statoDettaglio = statiCorrente[n.id];
+        const bloccato = statoDettaglio !== "SCOPERTO";
         const scena = Math.floor(n.numero_nodo / 10);
         const manuale = n.sbloccato_manualmente;
         const isRiv   = n.tipo_speciale === "rivelazione";
@@ -65,14 +69,36 @@
 
         if (isRiv) {
             html += `<span class="live-detail__badge live-detail__badge--riv">★ Rivelazione</span>`;
+        } else if (bloccato) {
+            // Come è stato sbloccato si dirà quando lo sarà
         } else if (manuale) {
             html += `<span class="live-detail__badge live-detail__badge--manuale">● Sblocco manuale</span>`;
         } else {
             html += `<span class="live-detail__badge live-detail__badge--auto">● Sblocco automatico</span>`;
         }
 
+        if (bloccato) {
+            html += `<div class="live-detail__azioni">
+                         <button type="button" class="btn btn--compact btn--signal" data-sblocca="${n.id}">Sblocca</button>
+                     </div>`;
+        }
+
         detailInner.innerHTML = html;
+        if (bloccato) {
+            detailInner.querySelector("[data-sblocca]").addEventListener("click", () => sbloccaNodo(n.id));
+        }
         detailPanel.classList.add("aperto");
+    }
+
+    // Il nodo aperto può cambiare sotto il pannello: sbloccato da qui o dal
+    // copione, oppure sparito tornando indietro di scena.
+    function aggiornaDettaglio() {
+        if (nodoDetailId === null) return;
+        if (!nodoDovrebbeEssereVisibile(nodoById[nodoDetailId])) {
+            if (statiCorrente[nodoDetailId] !== "SCOPERTO") chiudiDettaglio();
+        } else if (statiCorrente[nodoDetailId] !== statoDettaglio) {
+            apriDettaglio(nodoDetailId);
+        }
     }
 
     function chiudiDettaglio() {
@@ -92,12 +118,15 @@
     const nodoById = nodiById(NODI);
 
     // Tutte le scene presenti (da TUTTI i nodi, non solo radici) — usata da disegnaScene
-    // e da aggiornaBottoneAvanza/avanzaScena per rilevare scene con soli nodi-figli.
+    // e da aggiornaBottoniScena per rilevare scene con soli nodi-figli.
     const tutteLeScene = listaTutteLeScene(NODI);
     // "Avanza →" passa anche dalle scene lavagna e "solo GIF", che spesso non
-    // hanno indizi (il layout del grafo invece usa solo le scene con nodi)
+    // hanno indizi (il layout del grafo invece usa solo le scene con nodi).
+    // La 0 senza indizi no: il server la tratta come la prima con indizi.
     const sceneNavigabili = [...new Set(tutteLeScene
-        .concat(RAW.scene_lavagna || [], RAW.scene_solo_gif || []))].sort((a, b) => a - b);
+        .concat(RAW.scene_lavagna || [], RAW.scene_solo_gif || []))]
+        .filter(s => s > 0 || tutteLeScene.includes(s))
+        .sort((a, b) => a - b);
 
     // --- Layout: una volta sola, su tutti i nodi (vedi IndaginiShared) ---
     const g = calcolaLayoutGrafo(NODI, COLL, DIM_LAYOUT);
@@ -295,6 +324,8 @@
     // ----------------------------------------------------------------
     // Crea elemento SVG nodo
     // ----------------------------------------------------------------
+    let ultimoClicSblocca = -Infinity;
+
     function creaElementoNodo(n, stato, animClass) {
         const pos = g.node(String(n.id));
         if (!pos) return null;
@@ -308,56 +339,49 @@
         const isRiv = n.tipo_speciale === "rivelazione";
         const isRich = nodoRichiamato(n);
 
+        // Click sul nodo → pannello dettaglio (se è bloccato, da leggere prima di sbloccarlo)
+        gEl.style.cursor = "pointer";
+        gEl.addEventListener("click", () => {
+            // Doppio clic su Sblocca: il secondo cade sulla carta già scoperta
+            if (performance.now() - ultimoClicSblocca < 500) return;
+            if (nodoDetailId === n.id) { chiudiDettaglio(); return; }
+            apriDettaglio(n.id);
+        });
+
         if (stato === "BLOCCATO_VISIBILE") {
             const rect = document.createElementNS(SVG_NS, "rect");
             rect.setAttribute("x", x); rect.setAttribute("y", y);
             rect.setAttribute("width", NODE_W); rect.setAttribute("height", NODE_H);
             rect.setAttribute("rx", 4);
-            rect.setAttribute("fill", "#0F0D0B"); rect.setAttribute("stroke", "#2A241C");
+            rect.setAttribute("fill", "#0F0D0B"); rect.setAttribute("stroke", "#5C5040");
             rect.setAttribute("stroke-width", "1");
             if (isRiv) rect.classList.add("riv-locked-rect");
             gEl.appendChild(rect);
 
-            const tNum = document.createElementNS(SVG_NS, "text");
-            tNum.setAttribute("x", pos.x); tNum.setAttribute("y", pos.y + 5);
-            tNum.setAttribute("text-anchor", "middle"); tNum.setAttribute("dominant-baseline", "middle");
-            tNum.setAttribute("font-family", "JetBrains Mono, monospace");
-            tNum.setAttribute("font-size", "18"); tNum.setAttribute("fill", "#2A241C");
-            tNum.setAttribute("font-weight", "500");
-            tNum.textContent = `#${n.numero_nodo}`;
-            gEl.appendChild(tNum);
-
-            // Cosa si esamina per trovarlo: la stessa etichetta che vedono i giocatori
-            const punto = (n.punto_interesse || "").trim();
-            if (punto) {
-                const tPunto = document.createElementNS(SVG_NS, "text");
-                tPunto.setAttribute("x", pos.x); tPunto.setAttribute("y", y + 15);
-                tPunto.setAttribute("text-anchor", "middle");
-                tPunto.setAttribute("font-family", "IBM Plex Sans, sans-serif");
-                tPunto.setAttribute("font-size", "10"); tPunto.setAttribute("fill", "#6B5E48");
-                tPunto.textContent = punto.length > 26 ? punto.slice(0, 24) + "…" : punto;
-                gEl.appendChild(tPunto);
-            }
-
             const fo = document.createElementNS(SVG_NS, "foreignObject");
-            fo.setAttribute("x", x + NODE_W / 2 - 36); fo.setAttribute("y", y + NODE_H - 22);
-            fo.setAttribute("width", 72); fo.setAttribute("height", 20);
-            const btn = document.createElement("button");
-            btn.className = "btn";
-            btn.style.cssText = "font-size:0.65rem;padding:2px 8px;width:100%;cursor:pointer;";
-            btn.textContent = "Sblocca";
-            btn.addEventListener("click", () => sbloccaNodo(n.id));
-            fo.appendChild(btn);
+            fo.setAttribute("x", x); fo.setAttribute("y", y);
+            fo.setAttribute("width", NODE_W); fo.setAttribute("height", NODE_H);
+            // Il punto d'interesse è l'etichetta che compare nella lista "Da esaminare"
+            const punto = (n.punto_interesse || "").trim();
+            const box = document.createElement("div");
+            box.className = "live-bloccato";
+            box.innerHTML = `
+                <p class="live-bloccato__testa">
+                    <span class="live-bloccato__num">#${n.numero_nodo}</span>
+                    <span class="live-bloccato__punto">${escHtml(punto)}</span>
+                    ${isRiv ? '<span class="live-bloccato__riv" title="Rivelazione">★</span>' : ""}
+                </p>
+                <p class="live-bloccato__titolo">${escHtml(n.titolo)}</p>
+                <button type="button" class="btn live-bloccato__sblocca" data-sblocca="${n.id}">Sblocca</button>`;
+            box.querySelector("button").addEventListener("click", e => {
+                e.stopPropagation(); // non deve aprire anche il pannello
+                ultimoClicSblocca = performance.now();
+                sbloccaNodo(n.id);
+            });
+            fo.appendChild(box);
             gEl.appendChild(fo);
 
         } else if (stato === "SCOPERTO") {
-            // Click su nodo scoperto → pannello dettaglio
-            gEl.style.cursor = "pointer";
-            gEl.addEventListener("click", () => {
-                if (nodoDetailId === n.id) { chiudiDettaglio(); return; }
-                apriDettaglio(n);
-            });
-
             if (isRiv) {
                 renderStellaScoperta(gEl, pos, n, null);
                 gEl._ghostDaAggiungere = creaGhostQuery(pos, false, RIV_R);
@@ -551,6 +575,7 @@
         disegnaScene();
         disegnaFrecce(animEdgeSet);
         aggiornaSVG();
+        aggiornaDettaglio();
     }
 
     // ----------------------------------------------------------------
@@ -600,13 +625,64 @@
     }
 
     // ----------------------------------------------------------------
+    // Comandi al server
+    // ----------------------------------------------------------------
+    const avviso = document.getElementById("liveAvviso");
+    let comandiInVolo = 0;
+    let comandiPartiti = 0;
+    let pollFermoFino = 0;
+
+    function avvisa(testo) {
+        avviso.textContent = testo;
+        avviso.hidden = false;
+    }
+
+    // Dopo un comando l'ultimo stato visto non vale più: se da fuori la scena
+    // torna com'era prima, il polling deve accorgersene. Per lo stesso motivo
+    // le risposte vecchie non vanno applicate: quelle già in viaggio, e quelle
+    // che un altro processo del server può tenere in cache per un secondo.
+    async function inviaComando(url, corpo) {
+        avviso.hidden = true;
+        comandiInVolo++;
+        comandiPartiti++;
+        try {
+            return await fetch(url, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(corpo),
+                signal: AbortSignal.timeout(20000),
+            });
+        } finally {
+            comandiInVolo--;
+            ultimoStatoLiveTesto = null;
+            pollFermoFino = performance.now() + 1200;
+        }
+    }
+
+    // ----------------------------------------------------------------
     // Avanzamento scena
     // ----------------------------------------------------------------
 
-    function aggiornaBottoneAvanza() {
-        const ultimaScena = sceneNavigabili[sceneNavigabili.length - 1];
-        const btn = document.getElementById("avanzaBtn");
-        if (btn) btn.hidden = !(sceneNavigabili.length > 1 && scenaCorrente < ultimaScena);
+    const indietroBtn = document.getElementById("indietroBtn");
+    const avanzaBtn = document.getElementById("avanzaBtn");
+    let scenaInCambio = false;
+
+    // La scena in corso può non essere tra quelle navigabili (dal copione si
+    // entra anche nei buchi): contano la prima con numero minore e maggiore.
+    // Agli estremi i pulsanti si spengono ma restano al loro posto, così un
+    // clic di troppo non finisce su quello accanto.
+    function aggiornaBottoniScena() {
+        const prima = sceneNavigabili.filter(s => s < scenaCorrente).pop();
+        const dopo = sceneNavigabili.find(s => s > scenaCorrente);
+        [[indietroBtn, prima], [avanzaBtn, dopo]].forEach(([btn, scena]) => {
+            btn.hidden = prima === undefined && dopo === undefined;
+            btn.disabled = scenaInCambio || scena === undefined;
+            btn.dataset.scena = scena ?? "";
+            btn.title = scena === undefined ? "" : `Vai alla scena ${scena}`;
+        });
+        // Forma breve, o la barra va su due righe
+        indietroBtn.textContent = prima === undefined ? "← Indietro" : `← Indietro (${prima})`;
+        avanzaBtn.textContent = dopo === undefined ? "Avanza →" : `Avanza → scena ${dopo}`;
     }
 
     function aggiornaBottoneSipario(aperto) {
@@ -631,6 +707,7 @@
         aggiornaOrologio(data.orologio, nuovaScena);
         aggiornaAlba(data.alba);
         if (!scenaCambiata && !statiCambiati) return;
+        avviso.hidden = true; // il comando dato per perso era arrivato
 
         const statiPrecedenti = Object.assign({}, statiCorrente);
         scenaCorrente = nuovaScena;
@@ -643,10 +720,12 @@
             const vecchio = statiPrecedenti[id];
             if (vecchio === "ASSENTE" && nuovo !== "ASSENTE") animNew.add(id);
             if (vecchio === "BLOCCATO_VISIBILE" && nuovo === "SCOPERTO") animRevealed.add(id);
+            // Lo stato non dice come è stato sbloccato, ma dal copione è sempre a mano
+            if (vecchio !== "SCOPERTO" && nuovo === "SCOPERTO" && nodoById[id]) nodoById[id].sbloccato_manualmente = true;
         });
 
         renderTutti(animNew, animRevealed, null, null, null);
-        aggiornaBottoneAvanza();
+        aggiornaBottoniScena();
         if (scenaCambiata) scrollToScena(scenaCorrente);
     }
 
@@ -668,19 +747,23 @@
         applyPZ();
     }
 
-    async function avanzaScena() {
-        const idx = sceneNavigabili.indexOf(scenaCorrente);
-        if (idx === -1 || idx === sceneNavigabili.length - 1) return;
-        const nuovaScena = sceneNavigabili[idx + 1];
+    // btn: Indietro o Avanza, con la scena d'arrivo che c'è scritta sopra
+    async function vaiAScena(btn) {
+        btn.blur(); // altrimenti Spazio la farebbe ripartire
+        const nuovaScena = parseInt(btn.dataset.scena, 10);
+        if (scenaInCambio || isNaN(nuovaScena) || nuovaScena === scenaCorrente) return;
+        if (nuovaScena === 0 && !confirm(
+            "Tornare alla scena 0? Il sipario si apre da solo: nella vista giocatrice si vedrà subito la scena.")) return;
         const statiPrecedenti = Object.assign({}, statiCorrente);
+        scenaInCambio = true;
+        aggiornaBottoniScena();
 
         try {
-            const resp = await fetch(window.INDAGINI_LIVE_CONFIG.endpoints.avanzaScena, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ scena_corrente: nuovaScena }),
-            });
-            if (!resp.ok) { console.error("Errore avanzamento scena"); return; }
+            const resp = await inviaComando(window.INDAGINI_LIVE_CONFIG.endpoints.avanzaScena, { scena_corrente: nuovaScena });
+            if (!resp.ok) {
+                avvisa(`Il server ha rifiutato il cambio di scena (errore ${resp.status}). Riprova.`);
+                return;
+            }
             const data = await resp.json();
 
             // Traccia nodi che appaiono per la prima volta (nuova scena)
@@ -699,7 +782,7 @@
             Object.entries(data.stati).forEach(([k, v]) => { statiCorrente[parseInt(k)] = v; });
 
             renderTutti(animNew, null, null, null, null);
-            aggiornaBottoneAvanza();
+            aggiornaBottoniScena();
             scrollToScena(scenaCorrente);
 
             if (data.cronologia_nuova) {
@@ -708,6 +791,12 @@
             }
         } catch (e) {
             console.error("Errore fetch avanza scena:", e);
+            avvisa("Il server non risponde: il cambio di scena potrebbe non essere arrivato. Riprova.");
+            // Se invece era arrivato, la scena si aggiorna da qui
+            setTimeout(pollLiveState, 1250);
+        } finally {
+            // Mezzo secondo in più: il secondo clic di un doppio clic non conta
+            setTimeout(() => { scenaInCambio = false; aggiornaBottoniScena(); }, 500);
         }
     }
 
@@ -740,11 +829,7 @@
 
     esploraMostra.addEventListener("click", async () => {
         try {
-            const resp = await fetch(window.INDAGINI_LIVE_CONFIG.endpoints.listaEsamina, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ mostra: !listaMostrata }),
-            });
+            const resp = await inviaComando(window.INDAGINI_LIVE_CONFIG.endpoints.listaEsamina, { mostra: !listaMostrata });
             if (!resp.ok) { console.error("Errore lista da esaminare"); return; }
             const data = await resp.json();
             aggiornaListaMostrata(data.lista_mostrata);
@@ -780,11 +865,7 @@
 
     async function togglePuntoExtra(etichetta) {
         try {
-            const resp = await fetch(window.INDAGINI_LIVE_CONFIG.endpoints.puntoExtraEsaminato, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ etichetta }),
-            });
+            const resp = await inviaComando(window.INDAGINI_LIVE_CONFIG.endpoints.puntoExtraEsaminato, { etichetta });
             if (!resp.ok) { console.error("Errore esca"); return; }
             const data = await resp.json();
             aggiornaPuntiInteresse(data.punti_interesse);
@@ -824,11 +905,7 @@
     orologioBox.querySelectorAll("[data-azione]").forEach(btn => {
         btn.addEventListener("click", async () => {
             try {
-                const resp = await fetch(window.INDAGINI_LIVE_CONFIG.endpoints.orologio, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ azione: btn.dataset.azione }),
-                });
+                const resp = await inviaComando(window.INDAGINI_LIVE_CONFIG.endpoints.orologio, { azione: btn.dataset.azione });
                 if (!resp.ok) { console.error("Errore orologio"); return; }
                 aggiornaOrologio((await resp.json()).orologio);
             } catch (e) {
@@ -864,11 +941,7 @@
     albaBox.querySelectorAll("[data-azione]").forEach(btn => {
         btn.addEventListener("click", async () => {
             try {
-                const resp = await fetch(window.INDAGINI_LIVE_CONFIG.endpoints.alba, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ azione: btn.dataset.azione }),
-                });
+                const resp = await inviaComando(window.INDAGINI_LIVE_CONFIG.endpoints.alba, { azione: btn.dataset.azione });
                 if (!resp.ok) { console.error("Errore alba"); return; }
                 aggiornaAlba((await resp.json()).alba);
             } catch (e) {
@@ -883,7 +956,7 @@
     aggiornaAlba(RAW.alba);
     aggiornaListaMostrata(listaMostrata);
     renderTutti(null, null, null, null, null);
-    aggiornaBottoneAvanza();
+    aggiornaBottoniScena();
     updateMuteBtnUI();
 
     window.toggleSfxMute = function() {
@@ -908,11 +981,7 @@
     // ----------------------------------------------------------------
     window.toggleSipario = async function() {
         try {
-            const resp = await fetch(window.INDAGINI_LIVE_CONFIG.endpoints.sipario, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ azione: "toggle" }),
-            });
+            const resp = await inviaComando(window.INDAGINI_LIVE_CONFIG.endpoints.sipario, { azione: "toggle" });
             if (resp.ok) {
                 const data = await resp.json();
                 aggiornaBottoneSipario(data.sipario_aperto);
@@ -933,11 +1002,13 @@
     let ultimoStatoLiveTesto = null;
     async function pollLiveState() {
         if (!livePollingAttivo || document.hidden) return;
+        if (comandiInVolo || performance.now() < pollFermoFino) return;
+        const comandiPrima = comandiPartiti;
         try {
             const resp = await fetch(window.INDAGINI_LIVE_CONFIG.endpoints.statoLive);
             if (!resp.ok) return;
             const testo = await resp.text();
-            if (testo === ultimoStatoLiveTesto) return;
+            if (comandiPrima !== comandiPartiti || testo === ultimoStatoLiveTesto) return;
             ultimoStatoLiveTesto = testo;
             applicaStatoRemoto(JSON.parse(testo));
         } catch (e) {
@@ -945,6 +1016,8 @@
         }
     }
     setInterval(pollLiveState, POLL_MS);
+    // Tornando qui dal copione i pulsanti di scena devono essere già giusti
+    document.addEventListener("visibilitychange", pollLiveState);
     window.addEventListener("beforeunload", function () { livePollingAttivo = false; });
     aggiornaBottoneSipario(siparioAperto);
 
@@ -954,22 +1027,28 @@
     async function sbloccaNodo(nodoId) {
         // Feedback visivo immediato: il nodo si attenua prima che la fetch risponda
         const nodoElPre = nodesGroup.querySelector(`[data-id="${nodoId}"]`);
-        if (nodoElPre) nodoElPre.style.opacity = '0.35';
+        const bottoni = document.querySelectorAll(`[data-sblocca="${nodoId}"]`);
+        const attesa = si => {
+            if (nodoElPre) nodoElPre.style.opacity = si ? '0.35' : '';
+            bottoni.forEach(b => { b.disabled = si; });
+        };
+        attesa(true);
 
-        const statiPrecedenti = Object.assign({}, statiCorrente);
         try {
-            const resp = await fetch(window.INDAGINI_LIVE_CONFIG.endpoints.sbloccaNodo.replace("__NODO_ID__", nodoId), {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ manuale: true }),
-            });
-            if (!resp.ok) { console.error("Errore sblocco"); return; }
+            const resp = await inviaComando(window.INDAGINI_LIVE_CONFIG.endpoints.sbloccaNodo.replace("__NODO_ID__", nodoId), { manuale: true });
+            if (!resp.ok) {
+                avvisa(`Il server ha rifiutato lo sblocco (errore ${resp.status}). Riprova.`);
+                return;
+            }
             const data = await resp.json();
 
-            data.nodi.forEach(n => { nodoById[n.id] = n; });
+            data.nodi.forEach(n => { nodoById[n.id] = Object.assign(nodoById[n.id] || {}, n); });
             aggiornaPuntiInteresse(data.punti_interesse);
             aggiornaOrologio(data.orologio);
             const nuoviStati = data.stati;
+            // Letti ora, non al clic: con due sblocchi ravvicinati il primo
+            // suonerebbe due volte
+            const statiPrecedenti = statiCorrente;
 
             const animNew = new Set();
             const animRevealed = new Set();
@@ -1052,6 +1131,9 @@
             }
         } catch (e) {
             console.error("Errore fetch sblocco:", e);
+            avvisa("Il server non risponde: lo sblocco potrebbe non essere arrivato. Riprova.");
+        } finally {
+            attesa(false);
         }
     }
 
@@ -1078,7 +1160,7 @@
         lista.prepend(riga);
     }
 
-    window.avanzaScena = avanzaScena;
+    window.vaiAScena = vaiAScena;
 
     // ----------------------------------------------------------------
     // Rinomina inline (AJAX)

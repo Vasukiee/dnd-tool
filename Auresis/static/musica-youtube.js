@@ -64,12 +64,14 @@
      *   yt            YT.Player già pronto
      *   inizio        secondi da cui parte (e riparte) il brano
      *   marcatori, volume, loopFinale, onFine: come MusicaPlayer.Player
+     *   onVolume(v)   il volume è stato cambiato dai comandi di YouTube
      */
     function PlayerYouTube(opzioni) {
         this.yt = opzioni.yt;
         this.inizio = Number(opzioni.inizio) || 0;
         this.loopFinale = opzioni.loopFinale !== false;
         this.onFine = opzioni.onFine || null;
+        this.onVolume = opzioni.onVolume || null;
         this.fermato = false;
         this.avviato = false;   // finché il video non parte, la posizione è quella iniziale
         this.loop = null;       // {da, a, marcatore} che trattiene il brano
@@ -77,8 +79,10 @@
         this.ultimaPos = this.inizio;
         this.ultimaLettura = adesso();
         this._volumeMandato = 0;
+        this._volumeConfermato = false; // YouTube ha già riportato l'ultimo volume mandato
         this._sfuma = 1;        // da 0 a 1, moltiplica il volume attorno al salto del loop
         this._ultimaSfumata = adesso();
+        this._attenua = MP.attenuazione(); // più basso mentre suona un effetto della soundboard
         this.setVolume(opzioni.volume == null ? 0.3 : opzioni.volume);
         this.impostaMarcatori(opzioni.marcatori || []);
         var self = this;
@@ -174,8 +178,10 @@
         var livello = Math.min(1, this._sfuma + passo);
         if (this.salto && this.salto.loop) livello = 0;
         else if (manca < DISSOLVENZA) livello = Math.min(livello, Math.max(0, manca / DISSOLVENZA));
-        if (livello === this._sfuma) return;
+        var attenua = MP.attenuazione();
+        if (livello === this._sfuma && attenua === this._attenua) return;
         this._sfuma = livello;
+        this._attenua = attenua;
         // Col muto non c'è niente da sfumare, e si perderebbe il volume che YouTube si ricorda
         if (this._volume > 0) this._mandaVolume();
     };
@@ -229,15 +235,21 @@
 
     P._mandaVolume = function () {
         this._volumeMandato = adesso();
-        this.yt.setVolume(Math.round(this._volume * this._sfuma * 100));
+        this._volumeConfermato = false;
+        this.yt.setVolume(Math.round(this._volume * this._sfuma * this._attenua * 100));
     };
 
     // Il volume si può cambiare anche dai comandi di YouTube: lo si segue, ma non nel
-    // secondo dopo un cambio chiesto da qui, che YouTube conferma in ritardo.
+    // secondo dopo un cambio chiesto da qui, che YouTube conferma in ritardo, né mentre è
+    // abbassato per un effetto: quello che si legge allora non è il volume scelto.
     P._leggiVolume = function () {
-        if (this._sfuma < 1 || adesso() - this._volumeMandato < 1) return;
+        if (this._sfuma < 1 || this._attenua < 1 || adesso() - this._volumeMandato < 1) return;
         var v = this.yt.isMuted() ? 0 : Number(this.yt.getVolume()) / 100;
-        if (isFinite(v) && Math.abs(v - this._volume) > 0.01) this._volume = v;
+        if (!isFinite(v)) return;
+        if (Math.abs(v - this._volume) <= 0.01) { this._volumeConfermato = true; return; }
+        this._volume = v;
+        // Se il valore mandato non è mai arrivato, questo è uno vecchio: non l'ha scelto nessuno
+        if (this._volumeConfermato && this.onVolume) this.onVolume(v);
     };
 
     P.distruggi = function () {

@@ -3,11 +3,20 @@
 {% block content %}
 <style>
     .main { max-width: none; }
+    html { scroll-padding-bottom: 96px; }  /* il piede fisso non copre il cursore */
 </style>
 
 <div class="page-header">
     <p class="page-eyebrow">Modifica copione · <code style="font-size:0.75em; color:var(--bone-dim);">{{ nome_file }}</code></p>
     <h1 class="page-title">{{ titolo }}</h1>
+</div>
+
+<div class="editor-avviso" id="bozza-avviso" role="status" hidden>
+    <span id="bozza-testo"></span>
+    <span class="editor-avviso__azioni">
+        <button type="button" class="btn" id="bozza-recupera">Recupera la bozza</button>
+        <button type="button" class="btn btn--ghost" id="bozza-scarta">Scarta</button>
+    </span>
 </div>
 
 <div class="editor-toolbar">
@@ -42,7 +51,7 @@
     <div class="editor-pane editor-pane--source">
         <div class="editor-pane__label">Sorgente</div>
         <form method="POST" id="editor-form">
-            <textarea id="editor-textarea" name="contenuto" class="editor-textarea"
+            <textarea id="editor-textarea" name="contenuto" class="editor-textarea" autocomplete="off"
                       oninput="aggiornaPrev(); aggiornaBottoni()" onkeydown="handleKey(event)"
                       onkeyup="aggiornaBottoni()" onclick="aggiornaBottoni()"
                       spellcheck="false">{{ contenuto }}</textarea>
@@ -54,11 +63,35 @@
     </div>
 </div>
 
-<div class="editor-footer">
-    <button type="button" class="btn" onclick="salva()">Salva</button>
-    <a href="{{ url_for('copioni_dettaglio', numero_sessione=numero_sessione) }}" class="btn btn--ghost">Annulla</a>
-    <span id="save-stato" class="editor-save-stato"></span>
+<div class="editor-piede">
+    <div class="editor-avviso editor-avviso--problema" id="salva-avviso" role="alert" hidden>
+        <span id="salva-avviso-testo"></span>
+        <span class="editor-avviso__azioni" id="conflitto-azioni" hidden>
+            <button type="button" class="btn" onclick="vediVersioneNuova()">Vedi la versione nuova</button>
+            <button type="button" class="btn btn--danger" onclick="sovrascrivi()">Sovrascrivi</button>
+        </span>
+        <a id="sblocca-link" href="{{ url_for('sblocca_modalita') }}" target="_blank" rel="noopener" hidden>Sblocca in un'altra scheda</a>
+    </div>
+    <div class="editor-footer">
+        <button type="button" class="btn" onclick="salva()">Salva</button>
+        <a href="{{ url_for('copioni_dettaglio', numero_sessione=numero_sessione) }}" class="btn btn--ghost">Annulla</a>
+        <span id="save-stato" class="editor-save-stato" role="status"></span>
+        <span id="non-salvato" class="editor-non-salvato" hidden>● Modifiche non salvate<span id="bozza-stato"></span></span>
+    </div>
 </div>
+
+<dialog id="versione-nuova" class="audio-dialog versione-nuova" aria-labelledby="versione-nuova-titolo">
+    <div class="audio-dialog__header">
+        <h3 id="versione-nuova-titolo" style="margin: 0; font-family: var(--font-display); font-size: 1.1rem; color: var(--gold);">La versione salvata adesso</h3>
+        <button type="button" class="audio-dialog__close" aria-label="Chiudi" onclick="document.getElementById('versione-nuova').close()">✕</button>
+    </div>
+    <p class="versione-nuova__nota" id="versione-nuova-nota"></p>
+    <div class="versione-nuova__testo" id="versione-nuova-testo" tabindex="0"></div>
+    <div class="versione-nuova__azioni">
+        <button type="button" class="btn" onclick="document.getElementById('versione-nuova').close()">Torna al mio testo</button>
+        <button type="button" class="btn btn--danger" onclick="sovrascrivi()">Sovrascrivi con il mio</button>
+    </div>
+</dialog>
 
 <dialog id="audio-selector" class="audio-dialog">
     <div class="audio-dialog__header">
@@ -155,6 +188,33 @@
 </dialog>
 
 <style>
+/* ── Modifiche non salvate, bozza, conflitti ── */
+/* Salva e avvisi restano a vista: l'editor è più alto dello schermo */
+.editor-piede {
+    position: sticky; bottom: 0; z-index: 5;
+    padding-bottom: 14px; background: var(--ink);
+}
+@media (max-width: 700px) { .command-trigger { display: none; } }  /* coprirebbe l'indicatore: c'è la lente in alto */
+.editor-non-salvato { font-family: var(--font-mono); font-size: 0.75rem; color: var(--gold-bright); }
+.editor-avviso {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px;
+    padding: 12px 18px; margin-bottom: 14px;
+    border-left: 3px solid var(--gold); background: var(--ink-raised); font-size: 0.88rem;
+}
+.editor-avviso[hidden], .editor-avviso__azioni[hidden] { display: none; }
+.editor-avviso--problema { border-left-color: var(--rust-bright); margin: 0; }
+.editor-avviso__azioni { display: flex; flex-wrap: wrap; gap: 10px; }
+.editor-avviso .btn--danger, .versione-nuova .btn--danger { color: var(--bone); }
+.audio-dialog.versione-nuova { max-width: 860px; }
+.versione-nuova__nota { margin: 0; padding: 12px 16px; font-size: 0.88rem; }
+.versione-nuova__testo {
+    max-height: 55vh; overflow: auto; padding: 0 16px 12px;
+    font-family: var(--font-mono); font-size: 0.8rem; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.versione-nuova__testo div { min-height: 1.5em; padding-left: 10px; border-left: 3px solid transparent; }
+.versione-nuova__testo .manca { border-left-color: var(--gold); background: rgba(201, 163, 92, 0.14); color: var(--bone-bright, var(--bone)); }
+.versione-nuova__azioni { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--ink-line); }
+
 /* ── Audio Dialog ── */
 .audio-dialog {
     padding: 0;
@@ -223,16 +283,27 @@
 /* ── Gestione immagini ─────────────────────────────────────────────
    Le immagini base64 vengono "collassate" in token corti #b64_N
    nella textarea, così la sorgente resta leggibile. In salvataggio
-   i token vengono ri-espansi nel base64 reale. */
+   i token vengono ri-espansi nel base64 reale.
+   N dipende dal contenuto dell'immagine, non dall'ordine: così il token di
+   una bozza indica la stessa immagine anche dopo aver ricaricato la pagina. */
 let imgStore = {};
-let imgSeq = 0;
+
+function idImmagine(data) {
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < data.length; i++) {
+        const c = data.charCodeAt(i);
+        a = Math.imul(a ^ c, 2654435761);
+        b = Math.imul(b ^ c, 1597334677);
+    }
+    a ^= a >>> 15; b ^= b >>> 13;
+    const id = 'b64_' + (4294967296 * (2097151 & b) + (a >>> 0));
+    imgStore[id] = data;
+    return id;
+}
 
 function collassaBase64(text) {
     return text.replace(/(!\[[^\]]*\]\()\s*(data:[^)\s]+)\s*(\))/g, (m, pre, data, post) => {
-        imgSeq++;
-        const id = 'b64_' + imgSeq;
-        imgStore[id] = data;
-        return pre + '#' + id + post;
+        return pre + '#' + idImmagine(data) + post;
     });
 }
 function espandiBase64(text) {
@@ -357,6 +428,7 @@ function updateImgToken(idx, changes) {
         if (o.align && o.align !== 'sx') parts.push(o.align);
         return '![' + alt + (parts.length ? '|' + parts.join('|') : '') + '](' + src + ')';
     });
+    mostraNonSalvato();
 }
 
 function setImgWidth(idx, val) {
@@ -382,9 +454,7 @@ function fileToDataURL(file) {
 async function inserisciImmagineFile(file) {
     if (!file || !file.type || file.type.indexOf('image/') !== 0) return;
     const data = await fileToDataURL(file);
-    imgSeq++;
-    const id = 'b64_' + imgSeq;
-    imgStore[id] = data;
+    const id = idImmagine(data);
     const ta = document.getElementById('editor-textarea');
     const s = ta.selectionStart;
     const snippet = '\n![immagine|500|centro](#' + id + ')\n';
@@ -570,6 +640,7 @@ function aggiornaPrev() {
     prev.innerHTML = renderMd(src);
     if (window.copioniVarianti) copioniVarianti.ripristina(prev);
     prev.scrollTop = currentScroll;
+    mostraNonSalvato();
 }
 
 /* ── Toolbar helpers ── */
@@ -757,35 +828,212 @@ function aggiornaBottoni() {
     document.getElementById('btn-italic')?.classList.toggle('attivo', inItalic);
 }
 
-/* ── Salvataggio asincrono ── */
+/* ── Salvataggio asincrono ──
+   L'editor manda l'impronta della versione da cui è partito: se nel frattempo
+   il copione è cambiato altrove il server non salva e rimanda la versione
+   nuova. L'impronta la calcola solo il server. */
 const _saveUrl = "{{ url_for('copioni_modifica', numero_sessione=numero_sessione) }}";
+const _improntaIniziale = "{{ impronta }}";
+let _impronta = _improntaIniziale;
+let _salvato = null;      // la sorgente com'è nel database, per quel che sappiamo
 let _saveTimer = null;
+let _inCorso = false;
+let _ripeti = false;      // Ctrl+S premuto durante un salvataggio
+let _incerti = [];        // testi partiti senza risposta: forse sono arrivati
+let _conflitto = null;
+
+function nonSalvato() {
+    // Si confronta il testo: immagini e cursori lo cambiano senza eventi
+    return _salvato !== null && document.getElementById('editor-textarea').value !== _salvato;
+}
+function mostraNonSalvato() {
+    document.getElementById('non-salvato').hidden = !nonSalvato();
+}
+
+function mostraProblema(testo, { conflitto = false, sblocca = false } = {}) {
+    document.getElementById('salva-avviso-testo').textContent = testo;
+    document.getElementById('conflitto-azioni').hidden = !conflitto;
+    document.getElementById('sblocca-link').hidden = !sblocca;
+    document.getElementById('salva-avviso').hidden = !testo;
+}
 
 async function salva() {
-    const testo = espandiBase64(document.getElementById('editor-textarea').value);
+    if (_inCorso) { _ripeti = true; return; }
+    _inCorso = true;
+    _ripeti = false;
+    const sorgente = document.getElementById('editor-textarea').value;
+    const testo = espandiBase64(sorgente);
     const stato = document.getElementById('save-stato');
+    clearTimeout(_saveTimer);
     stato.textContent = 'Salvataggio…';
     stato.className = 'editor-save-stato';
+    let problema = null;
+    // Una richiesta appesa bloccherebbe anche i salvataggi dopo. Il limite è
+    // sopra il minuto che il sito impiega a svegliarsi.
+    const limite = new AbortController();
+    const scadenza = setTimeout(() => limite.abort(), 100000);
     try {
         const r = await fetch(_saveUrl, {
             method: 'POST',
+            signal: limite.signal,
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ contenuto: testo }),
+            body: JSON.stringify({ contenuto: testo, impronta: _impronta }),
         });
-        if (r.ok) {
+        const dati = await r.json().catch(e => { if (limite.signal.aborted) throw e; return {}; });
+        if (r.ok && dati.ok) {
+            _impronta = dati.impronta;
+            _salvato = sorgente;
+            _incerti = [];
+            _conflitto = null;
             stato.textContent = '✓ Salvato';
             stato.className = 'editor-save-stato editor-save-stato--ok';
-            clearTimeout(_saveTimer);
             _saveTimer = setTimeout(() => { stato.textContent = ''; }, 2500);
+        } else if (dati.conflitto && _incerti.includes(dati.contenuto)) {
+            // Il «cambiamento» è il nostro salvataggio di prima, rimasto senza risposta
+            _impronta = dati.impronta;
+            _incerti = [];
+            _ripeti = true;
+        } else if (dati.conflitto) {
+            _conflitto = dati;
+            problema = ['Non salvato: il copione è stato cambiato altrove dopo che l\'hai aperto. Il tuo testo è ancora qui.',
+                        { conflitto: true }];
+        } else if (r.status === 403) {
+            problema = ['Non salvato: sei in vista giocatrice. Sblocca la modalità master in un\'altra scheda e salva di nuovo: il testo è ancora qui.',
+                        { sblocca: true }];
+        } else if (r.status === 400) {
+            // Il token della pagina è scaduto: riprovare da qui non può riuscire
+            problema = [scriviBozza()
+                ? 'Non salvato: la pagina è aperta da troppo tempo. Il testo è nella bozza: ricarica la pagina e premi «Recupera la bozza». Le immagini appena incollate vanno rimesse.'
+                : 'Non salvato: la pagina è aperta da troppo tempo e va ricaricata, ma la bozza non è riuscita. Prima copia il testo da qualche altra parte.'];
         } else {
-            stato.textContent = `Errore ${r.status}`;
-            stato.className = 'editor-save-stato editor-save-stato--err';
+            if (r.status >= 500) _incerti.push(testo);
+            problema = ['Non salvato: ' + (dati.errore || `il sito ha risposto con l'errore ${r.status}.`) + ' Il testo è ancora qui.'];
         }
     } catch (e) {
-        stato.textContent = 'Errore di rete';
-        stato.className = 'editor-save-stato editor-save-stato--err';
+        _incerti.push(testo);
+        problema = ['Non salvato: il sito non risponde. Controlla la connessione e riprova: il testo è ancora qui.'];
+    }
+    clearTimeout(scadenza);
+    _inCorso = false;
+    // Il riquadro aperto mostrerebbe una versione superata: si riapre dall'avviso
+    document.getElementById('versione-nuova').close();
+    if (problema) stato.textContent = '';
+    mostraProblema(...(problema || ['']));
+    seguiBozza();
+    if (_ripeti && !problema) return salva();
+}
+
+function vediVersioneNuova() {
+    const mie = new Set(document.getElementById('editor-textarea').value.split('\n').map(r => r.trim()));
+    // Collassate, le immagini si possono anche copiare nel proprio testo
+    const righe = collassaBase64(_conflitto.contenuto.replace(/\r\n?/g, '\n')).split('\n');
+    const contenitore = document.getElementById('versione-nuova-testo');
+    contenitore.replaceChildren(...righe.map(riga => {
+        const el = document.createElement('div');
+        el.textContent = riga;
+        if (riga.trim() && !mie.has(riga.trim())) el.className = 'manca';
+        return el;
+    }));
+    const diverse = contenitore.querySelectorAll('.manca');
+    document.getElementById('versione-nuova-nota').textContent = diverse.length
+        ? 'In oro le righe che nel tuo testo non ci sono: copia nel tuo quelle che vuoi tenere, poi premi «Sovrascrivi».'
+        : 'Tutte le righe di questa versione ci sono anche nel tuo testo.';
+    document.getElementById('versione-nuova').showModal();
+    if (diverse.length) diverse[0].scrollIntoView({ block: 'center' });
+}
+
+function sovrascrivi() {
+    document.getElementById('versione-nuova').close();
+    // Vale per la versione appena segnalata: se cambia ancora, il server avvisa di nuovo
+    _impronta = _conflitto.impronta;
+    salva();
+}
+
+/* ── Bozza nel browser ──
+   Ogni pagina aperta ha la sua, così due schede non si coprono a vicenda. Le
+   immagini restano segnaposto: intere supererebbero lo spazio del browser. */
+const _prefissoBozza = 'copione-bozza:{{ numero_sessione }}:';
+const _miaBozza = _prefissoBozza + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+let _testoBozza = null;   // impronta e testo dell'ultima bozza scritta
+
+function scriviBozza() {
+    const testo = document.getElementById('editor-textarea').value;
+    const stato = document.getElementById('bozza-stato');
+    try {
+        // Riscritta anche se un'altra scheda l'ha recuperata o scartata
+        if (_impronta + testo !== _testoBozza || localStorage.getItem(_miaBozza) === null) {
+            localStorage.setItem(_miaBozza, JSON.stringify({ testo, impronta: _impronta, quando: Date.now() }));
+            _testoBozza = _impronta + testo;
+            stato.textContent = ' · bozza delle ' + new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+        }
+        return true;
+    } catch (e) {
+        stato.textContent = ' · bozza non riuscita, lo spazio del browser è pieno: salva spesso';
+        return false;
     }
 }
+function togliBozza(chiave) {
+    try { localStorage.removeItem(chiave); } catch (e) {}
+}
+function seguiBozza() {
+    mostraNonSalvato();
+    if (nonSalvato()) scriviBozza();
+    else if (_testoBozza !== null) { togliBozza(_miaBozza); _testoBozza = null; }
+}
+
+function bozzePrecedenti() {
+    const out = [];
+    try {
+        for (let i = 0; i < localStorage.length; i++) {
+            const chiave = localStorage.key(i);
+            if (!chiave.startsWith(_prefissoBozza) || chiave === _miaBozza) continue;
+            try { out.push({ chiave, ...JSON.parse(localStorage.getItem(chiave)) }); } catch (e) {}
+        }
+    } catch (e) {}
+    return out.sort((a, b) => b.quando - a.quando);
+}
+
+function offriBozza() {
+    const avviso = document.getElementById('bozza-avviso');
+    const bozza = bozzePrecedenti().find(b => {
+        if (b.testo !== _salvato) return true;
+        togliBozza(b.chiave);  // era stata salvata: non c'è niente da recuperare
+        return false;
+    });
+    avviso.hidden = !bozza;
+    if (!bozza) return;
+    const quando = new Date(bozza.quando);
+    const ora = quando.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+    const oggi = quando.toDateString() === new Date().toDateString();
+    document.getElementById('bozza-testo').textContent =
+        `C'è una bozza non salvata ${oggi ? 'delle ' + ora : 'del ' + quando.toLocaleDateString('it-IT') + ' alle ' + ora}.` +
+        (bozza.impronta === _impronta ? '' : ' Dopo quella bozza il copione è stato cambiato: quando salvi puoi confrontare le due versioni.');
+    document.getElementById('bozza-recupera').onclick = () => recuperaBozza(bozza);
+    document.getElementById('bozza-scarta').onclick = () => { togliBozza(bozza.chiave); offriBozza(); };
+}
+
+function recuperaBozza(bozza) {
+    if (nonSalvato() && !confirm('La bozza prende il posto di ciò che hai appena scritto qui. Continuare?')) return;
+    let perse = 0;
+    document.getElementById('editor-textarea').value = bozza.testo.replace(/!\[[^\]]*\]\(#(b64_\d+)\)/g,
+        (tutto, id) => imgStore[id] ? tutto : (perse++, '[immagine da rimettere]'));
+    // Si riparte dalla versione su cui era stata scritta: se intanto il
+    // copione è cambiato, al salvataggio deve risultare
+    _impronta = bozza.impronta;
+    aggiornaPrev();
+    if (!nonSalvato() || scriviBozza()) togliBozza(bozza.chiave);
+    mostraProblema(perse ? 'La bozza non conserva le immagini appena incollate: rimettile dove trovi [immagine da rimettere].' : '');
+    offriBozza();
+}
+
+setInterval(seguiBozza, 2000);
+window.addEventListener('pagehide', seguiBozza);
+window.addEventListener('beforeunload', (e) => {
+    seguiBozza();
+    if (!nonSalvato()) return;
+    e.preventDefault();
+    e.returnValue = '';
+});
 
 function handleKey(e) {
     const ta = document.getElementById('editor-textarea');
@@ -815,8 +1063,11 @@ document.addEventListener('keydown', function(e) {
 
 document.addEventListener('DOMContentLoaded', () => {
     const ta = document.getElementById('editor-textarea');
-    ta.value = collassaBase64(ta.value);
+    // defaultValue è il testo del server, anche se il browser ha rimesso quello di prima
+    ta.value = collassaBase64(ta.defaultValue);
+    _salvato = ta.value;
     aggiornaPrev();
+    offriBozza();
 
     /* ── Scroll sincronizzato ── */
     const prev = document.getElementById('editor-preview');
