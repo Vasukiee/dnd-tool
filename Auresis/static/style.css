@@ -5501,7 +5501,7 @@ body.stage-shell .stage-shell__frame::before {
     align-items: center;
     flex-wrap: wrap;
     justify-content: flex-end;
-    gap: 10px;
+    gap: 6px;
     margin-left: auto;
 }
 
@@ -5915,6 +5915,81 @@ html.indagini-live-page .command-trigger {
 }
 .live-graph svg { display: block; width: 100%; height: 100%; }
 
+.live-header .btn[hidden] { display: none; }
+.live-header .btn:disabled,
+.live-wrapper [data-sblocca]:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+.live-avviso {
+    position: absolute;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 3;
+    max-width: min(560px, 90%);
+    margin: 0;
+    padding: 10px 16px;
+    border: 1px solid var(--rust-bright);
+    border-radius: 6px;
+    background: var(--ink-raised);
+    color: var(--bone);
+    font-size: 0.86rem;
+}
+
+/* Riquadro di un indizio ancora da sbloccare, dentro il nodo SVG (170x80) */
+.live-bloccato {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    height: 100%;
+    padding: 4px 8px 5px;
+    box-sizing: border-box;
+    user-select: none;
+}
+.live-bloccato p { margin: 0; }
+.live-bloccato__testa {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    width: 100%;
+    font-size: 11px;
+    line-height: 14px;
+    color: #9C7A3C;
+}
+.live-bloccato__num {
+    font-family: var(--font-mono);
+    font-size: 10px;
+}
+.live-bloccato__punto {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.live-bloccato__riv { color: #C87070; font-size: 12px; }
+.live-bloccato .live-bloccato__titolo {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    margin: auto 0;
+    font-size: 13px;
+    line-height: 16px;
+    text-align: center;
+    overflow-wrap: anywhere;
+    color: var(--bone-dim);
+}
+.g-node:hover .live-bloccato__titolo { color: var(--bone); }
+.live-bloccato__sblocca {
+    flex: none;
+    padding: 1px 10px;
+    font-size: 10px;
+    line-height: 15px;
+}
+.riv-locked-rect.esplodi ~ foreignObject { opacity: 0; }
+
 /* --- Pannello cronologie --- */
 .cronologie-panel {
     flex: 0 0 auto;
@@ -6092,6 +6167,14 @@ html.indagini-live-page .command-trigger {
     line-height: 1.65;
     margin: 0 0 16px 0;
     white-space: pre-wrap;
+}
+/* Resta in vista anche se il testo da leggere è lungo */
+.live-detail__azioni {
+    position: sticky;
+    bottom: -28px;
+    margin-top: 14px;
+    padding: 10px 0 28px;
+    background: var(--ink-raised);
 }
 .live-detail__badge {
     display: inline-flex;

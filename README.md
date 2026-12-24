@@ -73,7 +73,7 @@ La sidebar a sinistra ti porta tra:
 - **Personaggi**: schede NPC. Il bordo dorato a sinistra di ogni card si allarga in base al livello di Auris Cancer registrato.
 - **Fazioni**, **Luoghi**, **Incarichi**: cataloghi con dettaglio e form di modifica.
 - **Cronaca**: il log delle sessioni giocate (eventi) e dei Fatti Accertati.
-- **Indagini**: pagine dinamiche (Editor e Live) per gestire puzzle e investigazioni, con mappe visive, sblocchi e sfondi scena animati (GIF).
+- **Indagini**: pagine dinamiche (Editor e Live) per gestire puzzle e investigazioni, con mappe visive, sblocchi e sfondi scena animati (GIF). Nella live un clic su un indizio ancora bloccato apre testo e immagine da leggere prima, con Sblocca dentro; *← Indietro* e *Avanza →* cambiano scena senza perdere gli indizi scoperti (tornare alla scena 0 riapre il sipario, e lo chiede prima).
 - **I Copioni**: dove puoi leggere le trascrizioni romanzate delle sessioni arricchite dall'audio ambientale in background.
 - **Il Soggetto**: la scheda del tuo personaggio.
 
