@@ -1,0 +1,2 @@
+# cmd di Windows vuole gli a capo CRLF
+*.bat text eol=crlf

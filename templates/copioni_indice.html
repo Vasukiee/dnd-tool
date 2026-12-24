@@ -16,26 +16,30 @@
 
 <div class="related-list">
     {% for s in sessioni %}
-    <a href="{{ url_for('copioni_dettaglio', numero_sessione=s.numero) }}" class="related-item">
-        <span>
-            {% if s.is_template %}
-            <strong>Showcase</strong>
-            {% else %}
-            <strong>Sessione {{ s.numero }}</strong>
-            {% endif %}
-            <span class="related-item__nota">{{ s.titolo }}</span>
-        </span>
-        <span class="related-item__lato">
-            {% if not s.is_template %}
-                {% if s.completata %}
-                <span class="tag tag--vivo">Completata</span>
-                {% else %}
-                <span class="tag tag--side">Bozza</span>
+    <div class="related-item">
+        <a href="{{ url_for('copioni_dettaglio', numero_sessione=s.numero) }}" class="related-item__link">
+            <span>
+                <strong>{{ 'Showcase' if s.is_template else 'Sessione %s' % s.numero }}</strong>
+                <span class="related-item__nota">{{ s.titolo }}</span>
+            </span>
+            <span class="related-item__lato">
+                {% if not s.is_template %}
+                <span class="tag {{ 'tag--vivo' if s.completata }}">{{ 'Completata' if s.completata else 'Bozza' }}</span>
                 {% endif %}
-            {% endif %}
-            <span class="tag">{{ s.file_count }} file</span>
-        </span>
-    </a>
+                <span class="tag">{{ s.file_count }} file</span>
+            </span>
+        </a>
+        {% if not s.is_template %}
+        <details class="numero">
+            <summary class="btn btn--ghost btn--piccolo">Cambia numero</summary>
+            <form method="post" action="{{ url_for('copioni_numero', numero_sessione=s.numero) }}">
+                <label for="numero-{{ s.numero }}">Sessione</label>
+                <input type="number" id="numero-{{ s.numero }}" name="numero" class="form-input" min="1" max="999" step="1" required value="{{ s.numero }}">
+                <button type="submit" class="btn btn--piccolo">Salva</button>
+            </form>
+        </details>
+        {% endif %}
+    </div>
     {% endfor %}
 </div>
 

@@ -149,6 +149,22 @@ def copioni_toggle_completata(numero_sessione):
     return redirect(url_for("copioni_dettaglio", numero_sessione=numero_sessione))
 
 
+@app.route("/copioni/<int:numero_sessione>/numero", methods=["POST"])
+def copioni_numero(numero_sessione):
+    scritto = request.form.get("numero", "").strip()
+    nuovo = int(scritto) if scritto.isascii() and scritto.isdigit() else 0
+    if numero_sessione != SESSIONE_TEMPLATE_NUMERO:
+        try:
+            copioni.rinumera_sessione(numero_sessione, nuovo)
+        except copioni.NumeroNonValido as errore:
+            flash(str(errore))
+        else:
+            if nuovo != numero_sessione:
+                db.rinumera_sessione_copione(numero_sessione, nuovo)
+                flash(f"La sessione {numero_sessione} ora è la sessione {nuovo}.")
+    return redirect(url_for("copioni_indice"))
+
+
 # --- NPC ---
 
 @app.route("/npc")

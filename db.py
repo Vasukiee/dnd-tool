@@ -911,6 +911,17 @@ def set_sessione_completata(numero_sessione, completata):
     conn.close()
 
 
+def rinumera_sessione_copione(vecchio, nuovo):
+    """La spunta "Completata" segue il copione al suo nuovo numero."""
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute("DELETE FROM sessioni_copioni WHERE numero_sessione = ?", (nuovo,))
+            conn.execute("UPDATE sessioni_copioni SET numero_sessione = ? WHERE numero_sessione = ?", (nuovo, vecchio))
+    finally:
+        conn.close()
+
+
 def get_npc_visibile(npc_id):
     conn = get_connection()
     cur = conn.cursor()

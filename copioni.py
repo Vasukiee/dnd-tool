@@ -58,6 +58,60 @@ def get_file_path_sessione(numero_sessione):
     return os.path.join(COPIONI_DIR, file_sessione[0])
 
 
+class NumeroNonValido(ValueError):
+    """Il messaggio è già scritto per chi usa la pagina."""
+
+
+def _file_della_sessione(numero):
+    return sorted(f for f in os.listdir(COPIONI_DIR) if _estrai_numero_sessione(f) == numero)
+
+
+def _titolo_rinumerato(testo, vecchio, nuovo):
+    """Cambia "Sessione 3" solo nella riga da cui si legge il titolo."""
+    titolo = _estrai_titolo(testo)
+    if not titolo:
+        return testo
+    cambiato = re.sub(rf"\b(sessione\s+)0*{vecchio}\b", rf"\g<1>{nuovo}", titolo, flags=re.IGNORECASE)
+    return re.sub(rf"(?m)^(\s*#{{1,2}}\s*){re.escape(titolo)}", lambda m: m.group(1) + cambiato, testo, count=1)
+
+
+def rinumera_sessione(vecchio, nuovo):
+    """Dà un altro numero a un copione, rinominando tutti i suoi file.
+    Se qualcosa va storto a metà, i file tornano come prima."""
+    _assicura_cartella()
+    if not 1 <= nuovo <= 999:
+        raise NumeroNonValido("Il numero della sessione va da 1 a 999.")
+    nomi = _file_della_sessione(vecchio)
+    if not nomi:
+        raise NumeroNonValido(f"Nessun copione trovato per la sessione {vecchio}.")
+    if nuovo == vecchio:
+        return
+    if _file_della_sessione(nuovo):
+        raise NumeroNonValido(f"C'è già un copione per la sessione {nuovo}: cambia prima il numero di quello.")
+
+    fatti = []      # (percorso di prima, percorso nuovo, contenuto di prima)
+    try:
+        for nome in nomi:
+            prima = os.path.join(COPIONI_DIR, nome)
+            dopo = os.path.join(COPIONI_DIR, re.sub(r"\d+", f"{nuovo:02d}", nome, count=1))
+            # newline="": gli a capo del file restano quelli che erano
+            with open(prima, "r", encoding="utf-8", newline="") as f:
+                testo = f.read()
+            os.rename(prima, dopo)
+            fatti.append((prima, dopo, testo))
+            rinumerato = _titolo_rinumerato(testo, vecchio, nuovo)
+            if rinumerato != testo:
+                with open(dopo, "w", encoding="utf-8", newline="") as f:
+                    f.write(rinumerato)
+    except (OSError, UnicodeDecodeError) as errore:
+        for prima, dopo, testo in reversed(fatti):
+            with open(dopo, "w", encoding="utf-8", newline="") as f:
+                f.write(testo)
+            os.rename(dopo, prima)
+        raise NumeroNonValido("Non riesco a rinominare il copione: forse è aperto in un altro programma. "
+                              "Chiudilo e riprova.") from errore
+
+
 def elenca_sessioni():
     """Scansiona la cartella copioni/ e ritorna una lista di dict:
     [{"numero": 1, "titolo": "...", "file_count": 2}, ...]
