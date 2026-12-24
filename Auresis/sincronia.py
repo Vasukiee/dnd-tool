@@ -549,6 +549,19 @@ class Sincronia:
             finally:
                 conn.close()
 
+    def da_conservare(self):
+        """Vero se la copia contiene qualcosa che online non arriverà. Le partite
+        eliminate online possono essere state scoperte in un avvio precedente:
+        `non_inviate` da solo non lo ricorda."""
+        if self.non_inviate:
+            return True
+        conn = apri_copia(self.percorso)
+        try:
+            mappa = self._leggi_mappa(conn)
+            return any(c["id"] in mappa and mappa[c["id"]]["confermato"]["sparita"] for c in _cronologie(conn))
+        finally:
+            conn.close()
+
     @staticmethod
     def _annota(conn, partite, accese, tolte=()):
         conn.executemany("DELETE FROM _sincronia WHERE locale_id = ?", [(i,) for i in tolte])

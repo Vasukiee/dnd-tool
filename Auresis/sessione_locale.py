@@ -154,14 +154,14 @@ def _prepara_copia(sincronia, senza_copia, conf):
             return
         if senza_copia:
             return
-        if sincronia.non_inviate:
-            # La copia nuova sostituisce questa: ciò che online non è entrato si conserva
-            try:
+        # La copia nuova sostituisce questa: ciò che online non è entrato si conserva
+        try:
+            if sincronia.da_conservare():
                 _conserva_copia(s)
-            except Exception as e:  # noqa: BLE001
-                print(f"Non riesco a mettere da parte la partita del PC ({_motivo(e)}).")
-                print("Parto dalla copia già sul PC, senza rifarla.")
-                return
+        except Exception as e:  # noqa: BLE001
+            print(f"Non riesco a mettere da parte la partita del PC ({_motivo(e)}).")
+            print("Parto dalla copia già sul PC, senza rifarla.")
+            return
     elif senza_copia:
         sys.exit("Non c'è ancora nessuna copia: avvia senza --senza-copia.")
     print("Copio la campagna sul PC…", flush=True)

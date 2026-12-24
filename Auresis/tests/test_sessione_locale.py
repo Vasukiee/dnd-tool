@@ -1,5 +1,6 @@
 """Avvio della sessione dal PC: una copia di una versione precedente o una copia
 nuova che non riesce non devono impedire di giocare, né far perdere qualcosa."""
+import glob
 import json
 import sqlite3
 
@@ -146,15 +147,42 @@ def test_se_l_invio_si_rompe_la_copia_non_viene_sostituita(avvio, pc, online, mo
     assert _scoperti(online) == [1, 2]
 
 
+def _messe_da_parte(cartella):
+    """Gli indizi delle partite conservate prima di rifare la copia."""
+    out = []
+    for percorso in glob.glob(str(cartella / "non-inviata-*.db")):
+        conn = sqlite3.connect(percorso)
+        out.append([r[0] for r in conn.execute(
+            "SELECT nodo_id FROM stato_nodi_cronologia WHERE scoperto = 1 ORDER BY nodo_id")])
+        conn.close()
+    return out
+
+
+def test_partita_eliminata_online_in_sessione_si_conserva_al_riavvio(avvio, pc, online, tmp_path):
+    """Che online non ci sia più lo si è scoperto in una sessione precedente:
+    al riavvio va messa da parte lo stesso, prima di sostituire la copia."""
+    online.sql("DELETE FROM cronologie_indagine WHERE id = 1")
+    db.sblocca_nodo(2, True, 1)
+    pc.invia()
+    avvio()
+    assert avvio.copie == 1 and _messe_da_parte(tmp_path) == [[1, 2]]
+    avvio()  # la copia nuova non la contiene più: non si ripete
+    assert avvio.copie == 2 and len(_messe_da_parte(tmp_path)) == 1
+
+
 def test_se_non_si_puo_conservare_la_partita_la_copia_resta(avvio, pc, online, monkeypatch, tmp_path, capsys):
     """Online la partita non è entrata: senza averla messa da parte la copia
     nuova la cancellerebbe."""
     online.sql("DELETE FROM cronologie_indagine WHERE id = 1")
     db.sblocca_nodo(2, True, 1)
     monkeypatch.setattr(sessione_locale, "CARTELLA", str(tmp_path / "non-esiste"))
+    for _ in range(2):  # neanche al secondo avvio
+        avvio()
+        assert avvio.copie == 0 and "copia già sul PC" in capsys.readouterr().out
+        assert db.get_cronologia_attiva(1)["nome"] == "Partita"
+    monkeypatch.setattr(sessione_locale, "CARTELLA", str(tmp_path))
     avvio()
-    assert avvio.copie == 0 and "copia già sul PC" in capsys.readouterr().out
-    assert db.get_cronologia_attiva(1)["nome"] == "Partita"
+    assert avvio.copie == 1 and _messe_da_parte(tmp_path) == [[1, 2]]
 
 
 def test_senza_nessuna_copia_l_errore_e_leggibile(avvio, pc, online, monkeypatch, tmp_path):
