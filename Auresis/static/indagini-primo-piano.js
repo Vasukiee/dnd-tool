@@ -69,7 +69,7 @@ window.IndaginiPrimoPiano = (function () {
         }
 
         // Qualcosa copre ancora la scena (sipario o lavagna che si aprono): si aspetta
-        function attendi(ms) { liberoDa = Date.now() + ms; }
+        function attendi(ms) { liberoDa = Math.max(liberoDa, Date.now() + ms); }
 
         function prossimo() {
             clearTimeout(timer); // chi c'era poteva ancora aspettare la sua immagine
