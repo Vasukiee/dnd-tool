@@ -1,75 +1,86 @@
 {% extends "base.html" %}
+{% from "_dossier.html" import laterale, livello, cella, testo %}
 {% block title %}{{ npc.nome }} — Il Registro{% endblock %}
+{% block main_class %}main--dossier{% endblock %}
 {% block content %}
+{{ laterale('Personaggi', elenco, npc.id, 'dettaglio_npc', 'npc_id') }}
 
-<div class="page-header">
-    <p class="page-eyebrow">Soggetto · {{ npc.ruolo or 'ruolo non specificato' }}</p>
-    <h1 class="page-title">{{ npc.nome }}</h1>
-    <p class="page-meta">
-        <span class="tag tag--{{ npc.stato }}">{{ npc.stato }}</span>
-        {% if npc.livello_contaminazione and npc.livello_contaminazione > 0 %}
-        <span class="tag" style="color: var(--gold-bright); border-color: var(--gold); margin-left: 6px;">Oripatia — livello {{ npc.livello_contaminazione }}/5</span>
-        {% endif %}
-    </p>
-</div>
-
-<div class="detail-section">
-    <p class="detail-section__label">Dati</p>
-    <div class="field-row"><span class="field-row__label">Fazione</span><span>{{ npc.fazione_nome or '—' }}</span></div>
-    <div class="field-row"><span class="field-row__label">Location attuale</span><span>{{ npc.location_nome or '—' }}</span></div>
-    <div class="field-row"><span class="field-row__label">Relazione col PG</span><span>{{ npc.relazione_pg or '—' }}</span></div>
-    <div class="field-row"><span class="field-row__label">Ultima apparizione</span><span>{{ npc.ultima_apparizione_sessione or '—' }}</span></div>
-</div>
-
-{% if npc.descrizione_breve %}
-<div class="detail-section">
-    <p class="detail-section__label">Descrizione</p>
-    <p>{{ npc.descrizione_breve }}</p>
-</div>
-{% endif %}
-
-{% if npc.note_caratteriali %}
-<div class="detail-section">
-    <p class="detail-section__label">Tratti caratteriali</p>
-    <p>{{ npc.note_caratteriali }}</p>
-</div>
-{% endif %}
-
-{% if npc.quest_collegate %}
-<div class="detail-section">
-    <p class="detail-section__label">Incarichi collegati</p>
-    <div class="related-list">
-        {% for q in npc.quest_collegate %}
-        <div class="related-item">
-            <a href="{{ url_for('dettaglio_quest', quest_id=q.id) }}" style="flex:1; display:flex; justify-content:space-between; align-items:center; text-decoration:none; color:inherit; gap:8px;">
-                <span>{{ q.nome }} {% if q.ruolo_nella_quest %}<span style="color: var(--bone-dim);">({{ q.ruolo_nella_quest }})</span>{% endif %}</span>
-                <span class="tag tag--{{ q.stato }}">{{ q.stato }}</span>
-            </a>
-            {% if not modalita_giocatrice %}
-            <form method="POST" action="{{ url_for('scollega_quest_da_npc', npc_id=npc.id, quest_id=q.id) }}"
-                  onsubmit="return confirm('Rimuovere il collegamento tra {{ npc.nome }} e {{ q.nome }}?');"
-                  style="margin:0; margin-left:10px;">
-                <button type="submit" class="btn btn--ghost" style="font-size:0.78rem; padding:3px 8px;">Scollega</button>
-            </form>
-            {% endif %}
+<article class="dossier" data-lettera="{{ npc.nome[:1] }}">
+    <header class="dossier__testa">
+        <div>
+            <p class="page-eyebrow">{{ npc.ruolo or 'ruolo non specificato' }}</p>
+            <h1 class="dossier__nome {{ 'dossier__nome--lungo' if npc.nome | length > 22 }}">{{ npc.nome }}</h1>
+            <p class="page-meta">
+                <span class="tag tag--{{ npc.stato }}">{{ npc.stato }}</span>
+                {% if npc.livello_contaminazione %}<span class="dossier__livello">Oripatia {{ livello(npc.livello_contaminazione) }}</span>{% endif %}
+            </p>
         </div>
-        {% endfor %}
+        <div class="actions-row">
+            <a class="btn" href="{{ url_for('edita_npc', npc_id=npc.id) }}">Modifica</a>
+            <form method="POST" action="{{ url_for('elimina_npc', npc_id=npc.id) }}" onsubmit="return confirm('Eliminare definitivamente questo personaggio dal registro?');">
+                <button type="submit" class="btn btn--danger">Elimina</button>
+            </form>
+        </div>
+    </header>
+
+    <div class="dossier__corpo {% if legami %}dossier__corpo--rete{% endif %}">
+        <div>
+            <dl class="celle">
+                {{ cella('Fazione', npc.fazione_nome) }}
+                {{ cella('Luogo', npc.location_nome) }}
+                {{ cella('Rapporto col gruppo', npc.relazione_pg) }}
+                {{ cella('Ultima apparizione', 'Sessione %s' % npc.ultima_apparizione_sessione if npc.ultima_apparizione_sessione) }}
+            </dl>
+            {{ testo('Descrizione', npc.descrizione_breve) }}
+            {{ testo('Carattere', npc.note_caratteriali) }}
+
+            {% if npc.quest_collegate %}
+            <section class="detail-section">
+                <h2 class="detail-section__label">Incarichi</h2>
+                <div class="related-list">
+                    {% for q in npc.quest_collegate %}
+                    <div class="related-item">
+                        <a href="{{ url_for('dettaglio_quest', quest_id=q.id) }}" class="related-item__link">
+                            <span>{{ q.nome }} {% if q.ruolo_nella_quest %}<span class="tenue">({{ q.ruolo_nella_quest }})</span>{% endif %}</span>
+                            <span class="tag tag--{{ q.stato }}">{{ q.stato }}</span>
+                        </a>
+                        {% if not modalita_giocatrice %}
+                        <form method="POST" action="{{ url_for('scollega_quest_da_npc', npc_id=npc.id, quest_id=q.id) }}"
+                              onsubmit="return confirm('Rimuovere questo collegamento?');">
+                            <button type="submit" class="btn btn--ghost btn--piccolo">Scollega</button>
+                        </form>
+                        {% endif %}
+                    </div>
+                    {% endfor %}
+                </div>
+            </section>
+            {% endif %}
+            {{ testo('Note', npc.note) }}
+        </div>
+
+        {% if legami %}
+        <figure class="rete">
+            <svg viewBox="-290 -250 580 500" role="group" aria-label="Personaggi legati a {{ npc.nome }}">
+                <circle class="rete__orbita" r="200"/><circle class="rete__orbita" r="140"/>
+                <path class="rete__orbita" d="M-250 0H-88M88 0H250M0-240V-88M0 88V240"/>
+                {% for l in legami %}
+                <path class="rete__filo" d="M{{ l.x * 0.43 }} {{ l.y * 0.43 }}L{{ l.x }} {{ l.y }}"/>
+                {% endfor %}
+                <circle class="rete__centro" r="82"/>
+                {# l'anello è il livello di oripatia, su cinque #}
+                <circle class="rete__anello" r="92" pathLength="100" stroke-dasharray="{{ (npc.livello_contaminazione or 0) * 20 }} 100" transform="rotate(-90)"/>
+                <text class="rete__lettera" y="34" text-anchor="middle">{{ npc.nome[:1] }}</text>
+                {% for l in legami %}
+                <a href="{{ url_for('dettaglio_npc', npc_id=l.id) }}" class="rete__nodo rete__nodo--{{ l.stato }}">
+                    <title>{{ l.nome }}: {{ l.motivi | join(', ') }}</title>
+                    <circle cx="{{ l.x }}" cy="{{ l.y }}" r="{{ 7 + 2 * (l.motivi | length) }}"/>
+                    <text x="{{ l.x }}" y="{{ l.y + (34 if l.y > 0 else -20) }}" text-anchor="middle">{{ l.nome | truncate(22, True, '…', 0) }}</text>
+                </a>
+                {% endfor %}
+            </svg>
+            <figcaption>Chi condivide con {{ npc.nome }} fazione, luogo o incarichi</figcaption>
+        </figure>
+        {% endif %}
     </div>
-</div>
-{% endif %}
-
-{% if npc.note %}
-<div class="detail-section">
-    <p class="detail-section__label">Note libere</p>
-    <p>{{ npc.note }}</p>
-</div>
-{% endif %}
-
-<div class="actions-row">
-    <a class="btn btn--ghost" href="{{ url_for('edita_npc', npc_id=npc.id) }}">Modifica</a>
-    <form method="POST" action="{{ url_for('elimina_npc', npc_id=npc.id) }}" onsubmit="return confirm('Eliminare definitivamente questo personaggio dal registro?');" style="display:inline;">
-        <button type="submit" class="btn btn--danger">Elimina</button>
-    </form>
-</div>
-
+</article>
 {% endblock %}

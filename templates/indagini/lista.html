@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Indagini — Il Registro{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='indagini/indagini.css') }}">{% endblock %}
+{% block content %}
+
+<div class="page-header">
+    <p class="page-eyebrow">Prove, quesiti e bivi</p>
+    <h1 class="page-title">Indagini</h1>
+</div>
+
+<details class="ind-nuova" {% if not indagini %}open{% endif %}>
+    <summary class="btn">+ Nuova indagine</summary>
+    <form method="POST" action="{{ url_for('indagini.nuova') }}" class="form-grid">
+        <div class="form-field">
+            <label for="titolo">Titolo</label>
+            <input type="text" id="titolo" name="titolo" required>
+        </div>
+        <div class="form-field">
+            <label for="descrizione">Descrizione</label>
+            <textarea id="descrizione" name="descrizione"></textarea>
+        </div>
+        <div class="actions-row"><button type="submit" class="btn">Crea indagine</button></div>
+    </form>
+</details>
+
+{% if indagini %}
+<div class="ind-elenco">
+    {% for i in indagini %}
+    <section class="card">
+        <h2 class="card__title"><a href="{{ url_for('indagini.editor', indagine_id=i.id) }}">{{ i.titolo }}</a></h2>
+        <p class="card__subtitle">{{ i.numero_nodi }} {{ 'nodo' if i.numero_nodi == 1 else 'nodi' }}</p>
+        {% if i.descrizione %}<p class="card__desc">{{ i.descrizione }}</p>{% endif %}
+
+        <h3 class="ind-sottotitolo">Partite</h3>
+        {% for p in i.partite %}
+        <div class="related-item ind-partita">
+            <span>{{ p.nome }}{% if p.attiva %} <span class="tag tag--attiva">attiva</span>{% endif %}</span>
+            <span class="actions-row">
+                <form method="POST" action="{{ url_for('indagini.gioca', partita_id=p.id) }}">
+                    <button type="submit" class="btn ind-btn">Gioca</button>
+                </form>
+                <details class="ind-menu">
+                    <summary class="btn btn--ghost ind-btn">Rinomina</summary>
+                    <form method="POST" action="{{ url_for('indagini.rinomina_partita', partita_id=p.id) }}" class="ind-inline">
+                        <input type="text" name="nome" value="{{ p.nome }}" aria-label="Nome della partita" required>
+                        <button type="submit" class="btn ind-btn">Salva</button>
+                    </form>
+                </details>
+                <form method="POST" action="{{ url_for('indagini.elimina_partita', partita_id=p.id) }}"
+                      onsubmit="return confirm('Eliminare questa partita e tutte le sue mosse?');">
+                    <button type="submit" class="btn btn--danger ind-btn">Elimina</button>
+                </form>
+            </span>
+        </div>
+        {% endfor %}
+        <form method="POST" action="{{ url_for('indagini.nuova_partita', indagine_id=i.id) }}" class="ind-inline">
+            <input type="text" name="nome" placeholder="Nome del gruppo" aria-label="Nome del gruppo" required>
+            <button type="submit" class="btn btn--ghost ind-btn">Nuova partita</button>
+        </form>
+
+        <div class="card__footer">
+            <a class="btn btn--ghost ind-btn" href="{{ url_for('indagini.editor', indagine_id=i.id) }}">Grafo</a>
+            <a class="btn btn--ghost ind-btn" href="{{ url_for('indagini.pagina_scene', indagine_id=i.id) }}">Scene</a>
+            <details class="ind-menu">
+                <summary class="btn btn--ghost ind-btn">Titolo e descrizione</summary>
+                <form method="POST" action="{{ url_for('indagini.salva_dati', indagine_id=i.id) }}" class="form-grid">
+                    <div class="form-field">
+                        <label for="titolo-{{ i.id }}">Titolo</label>
+                        <input type="text" id="titolo-{{ i.id }}" name="titolo" value="{{ i.titolo }}" required>
+                    </div>
+                    <div class="form-field">
+                        <label for="descrizione-{{ i.id }}">Descrizione</label>
+                        <textarea id="descrizione-{{ i.id }}" name="descrizione">{{ i.descrizione }}</textarea>
+                    </div>
+                    <button type="submit" class="btn ind-btn">Salva</button>
+                </form>
+            </details>
+            <form method="POST" action="{{ url_for('indagini.elimina', indagine_id=i.id) }}"
+                  onsubmit="return confirm('Eliminare l\'indagine, con tutti i nodi e le partite?');">
+                <button type="submit" class="btn btn--danger ind-btn">Elimina</button>
+            </form>
+        </div>
+    </section>
+    {% endfor %}
+</div>
+{% endif %}
+
+{% endblock %}

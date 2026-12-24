@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ indagine.titolo }} — Editor{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='indagini/indagini.css') }}">{% endblock %}
+{% block main_class %}main--piena{% endblock %}
+{% block content %}
+<div class="ind-pagina" id="editor" data-indagine="{{ indagine.id }}">
+    <header class="ind-barra">
+        <a href="{{ url_for('indagini.lista') }}" class="ind-indietro">← Indagini</a>
+        <h1 class="ind-titolo">{{ indagine.titolo }}</h1>
+        <div class="ind-gruppo" role="group" aria-label="Aggiungi un nodo">
+            <button type="button" class="btn btn--ghost ind-btn" data-aggiungi="prova">+ Prova</button>
+            <button type="button" class="btn btn--ghost ind-btn" data-aggiungi="quesito">+ Quesito</button>
+            <button type="button" class="btn btn--ghost ind-btn" data-aggiungi="azione">+ Azione</button>
+            <button type="button" class="btn btn--ghost ind-btn" data-aggiungi="esito">+ Esito</button>
+        </div>
+        <a class="btn btn--ghost ind-btn" href="{{ url_for('indagini.pagina_scene', indagine_id=indagine.id) }}">Scene</a>
+        <button type="button" class="btn btn--ghost ind-btn" id="inquadra">Inquadra tutto</button>
+        <span class="ind-salvataggio" id="salvataggio" role="status">Salvato</span>
+    </header>
+    <div class="ind-corpo">
+        <div class="ind-tela" id="tela"></div>
+        <aside class="ind-pannello" id="pannello"></aside>
+    </div>
+</div>
+<script type="application/json" id="dati">{{ grafo | tojson }}</script>
+<script src="{{ url_for('static', filename='indagini/comune.js') }}"></script>
+<script src="{{ url_for('static', filename='indagini/salvataggio.js') }}"></script>
+<script src="{{ url_for('static', filename='indagini/grafo.js') }}"></script>
+<script src="{{ url_for('static', filename='indagini/editor.js') }}"></script>
+{% endblock %}

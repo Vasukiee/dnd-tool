@@ -1,54 +1,89 @@
 {% extends "base.html" %}
 {% block title %}Il Registro — Sommario{% endblock %}
+{% block main_class %}main--home{% endblock %}
 {% block content %}
 
-<div class="page-header">
-    <p class="page-eyebrow">Sommario della campagna</p>
-    <h1 class="page-title">Stato del Registro</h1>
-    <p class="page-meta">Sessione corrente: {{ stats.sessioni_giocate }}</p>
-</div>
+{% macro tessera(chiave, pagina, nome, numero=None, classe='') %}
+<a class="tessera {{ classe }}" data-e="{{ chiave }}" href="{{ url_for(pagina) }}">
+    {% if numero is not none %}<span class="tessera__numero">{{ numero }}</span>{% endif %}
+    <span class="tessera__nome">{{ nome }}</span>
+</a>
+{% endmacro %}
 
-<div class="stat-grid">
-    <div class="stat-cell">
-        <div class="stat-cell__value">{{ stats.npc_vivi }}</div>
-        <div class="stat-cell__label">Soggetti vivi / {{ stats.npc_totali }} totali</div>
-    </div>
-    <div class="stat-cell">
-        <div class="stat-cell__value">{{ stats.quest_attive }}</div>
-        <div class="stat-cell__label">Incarichi attivi</div>
-    </div>
-    <div class="stat-cell">
-        <div class="stat-cell__value">{{ stats.fazioni_totali }}</div>
-        <div class="stat-cell__label">Fazioni registrate</div>
-    </div>
-    <div class="stat-cell">
-        <div class="stat-cell__value">{{ stats.locations_totali }}</div>
-        <div class="stat-cell__label">Luoghi catalogati</div>
-    </div>
-</div>
-
-<div class="detail-section">
-    <p class="detail-section__label">Ultimi eventi della cronaca</p>
-    {% if eventi_recenti %}
-        <div class="timeline">
-            {% for e in eventi_recenti %}
-            <div class="timeline-item">
-                <div class="timeline-item__session">Sess. {{ e.sessione }}</div>
-                <div class="timeline-item__body">
-                    <p>{{ e.riassunto }}</p>
-                    {% if e.conseguenze_attive %}
-                    <p class="timeline-item__consequence">↳ {{ e.conseguenze_attive }}</p>
-                    {% endif %}
-                </div>
-            </div>
-            {% endfor %}
-        </div>
+<section class="avvio">
+    <h1 class="avvio__sessione"><span>Sessione</span> {{ '%02d' % stats.sessioni_giocate }}</h1>
+    {% if partita %}
+    <a class="btn btn--grande" data-e="indagini" href="{{ url_for('indagini.regia', partita_id=partita.id) }}"><span class="emblema"></span>Apri la regia</a>
     {% else %}
-        <div class="empty-state">
-            <p class="empty-state__title">Il registro è ancora vuoto.</p>
-            <p>Nessun evento registrato. Inizia ad aggiungere personaggi, luoghi e incarichi dalle voci nel menu, oppure registra il primo evento dopo la tua prossima sessione.</p>
-        </div>
+    <a class="btn btn--grande" data-e="eventi" href="{{ url_for('nuovo_evento') }}"><span class="emblema"></span>Registra un evento</a>
     {% endif %}
+    <div class="avvio__incarichi">
+        <h2 class="targa">{{ 'Incarichi aperti' if quest_attive else 'Nessun incarico aperto' }}</h2>
+        {% for q in quest_attive[:3] %}
+        <a href="{{ url_for('dettaglio_quest', quest_id=q.id) }}">{{ q.nome }}</a>
+        {% endfor %}
+    </div>
+</section>
+
+<div class="tessere-scena">
+    <div class="tessere">
+        {% if partita %}
+        <a class="tessera tessera--grande tessera--accesa" data-e="indagini" href="{{ url_for('indagini.regia', partita_id=partita.id) }}"
+           {% if partita.sfondo_id %}style="--immagine: url({{ url_for('indagini.immagine', immagine_id=partita.sfondo_id) }})"{% endif %}>
+            {% if partita.prove %}<span class="tessera__conto"><b>{{ partita.trovate }}</b><small>Prove su {{ partita.prove }}</small></span>{% endif %}
+            <span class="tessera__nome">{{ partita.titolo }}</span>
+            <span class="tessera__nota"><span class="targhetta">In corso</span>{{ partita.nome }}</span>
+        </a>
+        {% else %}
+        {{ tessera('indagini', 'indagini.lista', 'Indagini', classe='tessera--grande') }}
+        {% endif %}
+        {{ tessera('quest', 'lista_quest', 'Incarichi', stats.quest_attive, 'tessera--larga' ~ (' tessera--accesa' if stats.quest_attive else '')) }}
+        {{ tessera('npc', 'lista_npc', 'Personaggi', stats.npc_totali) }}
+        {{ tessera('pg', 'pg_lista_page', 'Soggetti', stats.pg_totali) }}
+        {{ tessera('fazioni', 'lista_fazioni', 'Fazioni', stats.fazioni_totali) }}
+        {{ tessera('locations', 'lista_locations', 'Luoghi', stats.locations_totali) }}
+        {{ tessera('copioni', 'copioni_indice', 'Copioni', classe='tessera--piena') }}
+        {{ tessera('audio', 'audio_lista', 'Audio', classe='tessera--piena') }}
+        {{ tessera('fatti', 'lista_fatti', 'Verità accertate', stats.fatti_totali, 'tessera--larga') }}
+        {{ tessera('eventi', 'lista_eventi', 'Cronaca', stats.eventi_totali, 'tessera--larga') }}
+    </div>
 </div>
 
+<section class="nastro" aria-label="Ultimi eventi">
+    <h2 class="targa">Ultimi eventi</h2>
+    {% for e in eventi_recenti %}
+    <a class="nastro__evento" href="{{ url_for('lista_eventi') }}"><small>Sessione {{ e.sessione }}</small>{{ e.riassunto }}</a>
+    {% else %}
+    <p class="nastro__evento">La cronaca è ancora vuota. Dopo la prossima sessione, <a href="{{ url_for('nuovo_evento') }}">registra il primo evento</a>.</p>
+    {% endfor %}
+</section>
+
+<script>
+/* Tessere e sfondo seguono appena il mouse, a profondità diverse. Il pulsante in
+   alto li ferma; la scelta resta in questo browser */
+(function () {
+    var radice = document.documentElement, pulsante = document.getElementById("moto-btn"), salvato = null;
+    try { salvato = localStorage.getItem("menu-fermo"); } catch (_) { /* memoria del browser non disponibile */ }
+    var fermo = salvato ? salvato === "1" : matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var largo = matchMedia("(min-width: 1101px)");
+
+    function inclina(x, y) {
+        radice.style.setProperty("--gx", x.toFixed(3));
+        radice.style.setProperty("--gy", y.toFixed(3));
+    }
+    function mostra() {
+        pulsante.querySelectorAll("[data-moto]").forEach(function (s) { s.hidden = (s.dataset.moto === "si") === fermo; });
+    }
+    document.addEventListener("pointermove", function (e) {
+        if (!fermo && largo.matches) inclina(e.clientX / innerWidth - 0.5, e.clientY / innerHeight - 0.5);
+    });
+    pulsante.addEventListener("click", function () {
+        fermo = !fermo;
+        if (fermo) inclina(0, 0);
+        mostra();
+        try { localStorage.setItem("menu-fermo", fermo ? "1" : "0"); } catch (_) { /* vale fino al ricarico */ }
+    });
+    mostra();
+})();
+</script>
 {% endblock %}

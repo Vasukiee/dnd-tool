@@ -1,20 +1,20 @@
 {% extends "base.html" %}
+{% from "_dossier.html" import livello %}
 {% block title %}Personaggi — Il Registro{% endblock %}
 {% block content %}
 
 <div class="page-header">
     <p class="page-eyebrow">Catalogo dei soggetti</p>
     <h1 class="page-title">Personaggi</h1>
-</div>
-
-<div class="actions-row" style="margin-bottom: 28px;">
-    <a class="btn" href="{{ url_for('nuovo_npc') }}">+ Nuovo personaggio</a>
+    <div class="page-header__azioni">
+        <a class="btn" href="{{ url_for('nuovo_npc') }}">+ Nuovo personaggio</a>
+    </div>
 </div>
 
 {% if npc_list %}
 <div class="entry-grid">
     {% for n in npc_list %}
-    <div class="card card--contaminazione" style="--vena-width: {{ 2 + (n.livello_contaminazione or 0) * 3 }}px;">
+    <div class="card" data-lettera="{{ n.nome[:1] }}">
         <h3 class="card__title"><a href="{{ url_for('dettaglio_npc', npc_id=n.id) }}">{{ n.nome }}</a></h3>
         <p class="card__subtitle">
             {{ n.ruolo or 'ruolo non specificato' }}
@@ -27,11 +27,11 @@
         <div class="card__footer">
             <span class="tag tag--{{ n.stato }}">{{ n.stato }}</span>
             {% if n.livello_contaminazione and n.livello_contaminazione > 0 %}
-            <span class="tag" style="color: var(--gold-bright); border-color: var(--gold);">Oripatia livello {{ n.livello_contaminazione }}</span>
+            <span class="card__livello">Oripatia {{ livello(n.livello_contaminazione) }}</span>
             {% endif %}
         </div>
         {% if not modalita_giocatrice %}
-        <form method="post" action="{{ url_for('npc_toggle_visibile', npc_id=n.id) }}" style="margin-top: 10px;">
+        <form method="post" action="{{ url_for('npc_toggle_visibile', npc_id=n.id) }}" class="card__visibile">
             <button type="submit" class="completata-toggle {% if n.visibile_giocatrice %}completata-toggle--attivo{% endif %}">
                 <span class="completata-toggle__check">{% if n.visibile_giocatrice %}✓{% endif %}</span>
                 {{ 'Mostrabile alla giocatrice' if n.visibile_giocatrice else 'Nascosto' }}

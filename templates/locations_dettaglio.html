@@ -1,28 +1,34 @@
 {% extends "base.html" %}
+{% from "_dossier.html" import laterale, cella, testo %}
 {% block title %}{{ location.nome }} — Il Registro{% endblock %}
+{% block main_class %}main--dossier{% endblock %}
 {% block content %}
+{{ laterale('Luoghi', elenco, location.id, 'dettaglio_location', 'location_id') }}
 
-<div class="page-header">
-    <p class="page-eyebrow">Luogo · {{ location.tipo or 'tipo non specificato' }}</p>
-    <h1 class="page-title">{{ location.nome }}</h1>
-    {% if location.stato_attuale %}<p class="page-meta">{{ location.stato_attuale }}</p>{% endif %}
-</div>
+<article class="dossier" data-lettera="{{ location.nome.strip()[:1] }}">
+<header class="dossier__testa">
+    <div>
+        <p class="page-eyebrow">{{ location.tipo or 'Luogo' }}</p>
+        <h1 class="dossier__nome {{ 'dossier__nome--lungo' if location.nome | length > 22 }}">{{ location.nome }}</h1>
 
-<div class="detail-section">
-    <p class="detail-section__label">Dati</p>
-    <div class="field-row"><span class="field-row__label">Fazione controllante</span><span>{{ location.fazione_nome or '—' }}</span></div>
-</div>
+    </div>
+    <div class="actions-row">
+    <a class="btn" href="{{ url_for('edita_location', location_id=location.id) }}">Modifica</a>
+    <form method="POST" action="{{ url_for('elimina_location', location_id=location.id) }}" onsubmit="return confirm('Eliminare definitivamente questo luogo dal registro?');">
+        <button type="submit" class="btn btn--danger">Elimina</button>
+    </form>
+    </div>
+</header>
 
-{% if location.descrizione_breve %}
-<div class="detail-section">
-    <p class="detail-section__label">Descrizione</p>
-    <p>{{ location.descrizione_breve }}</p>
-</div>
-{% endif %}
+<dl class="celle">
+    {{ cella('Controllato da', location.fazione_nome) }}
+    {{ cella('Stato attuale', location.stato_attuale) }}
+</dl>
+{{ testo('Descrizione', location.descrizione_breve) }}
 
 {% if location.npc_presenti %}
-<div class="detail-section">
-    <p class="detail-section__label">Personaggi presenti</p>
+<section class="detail-section">
+    <h2 class="detail-section__label">Personaggi presenti</h2>
     <div class="related-list">
         {% for n in location.npc_presenti %}
         <a class="related-item" href="{{ url_for('dettaglio_npc', npc_id=n.id) }}">
@@ -31,12 +37,12 @@
         </a>
         {% endfor %}
     </div>
-</div>
+</section>
 {% endif %}
 
 {% if location.quest_collegate %}
-<div class="detail-section">
-    <p class="detail-section__label">Incarichi collegati</p>
+<section class="detail-section">
+    <h2 class="detail-section__label">Incarichi collegati</h2>
     <div class="related-list">
         {% for q in location.quest_collegate %}
         <a class="related-item" href="{{ url_for('dettaglio_quest', quest_id=q.id) }}">
@@ -45,35 +51,23 @@
         </a>
         {% endfor %}
     </div>
-</div>
+</section>
 {% endif %}
 
 {% if location.eventi_qui %}
-<div class="detail-section">
-    <p class="detail-section__label">Eventi avvenuti qui</p>
+<section class="detail-section">
+    <h2 class="detail-section__label">Eventi avvenuti qui</h2>
     <div class="timeline">
         {% for e in location.eventi_qui %}
         <div class="timeline-item">
-            <div class="timeline-item__session">Sess. {{ e.sessione }}</div>
+            <div class="timeline-item__session">Sessione {{ e.sessione }}</div>
             <div class="timeline-item__body"><p>{{ e.riassunto }}</p></div>
         </div>
         {% endfor %}
     </div>
-</div>
+</section>
 {% endif %}
-
-{% if location.note %}
-<div class="detail-section">
-    <p class="detail-section__label">Note libere</p>
-    <p>{{ location.note }}</p>
-</div>
-{% endif %}
-
-<div class="actions-row">
-    <a class="btn btn--ghost" href="{{ url_for('edita_location', location_id=location.id) }}">Modifica</a>
-    <form method="POST" action="{{ url_for('elimina_location', location_id=location.id) }}" onsubmit="return confirm('Eliminare definitivamente questo luogo dal registro?');" style="display:inline;">
-        <button type="submit" class="btn btn--danger">Elimina</button>
-    </form>
-</div>
+{{ testo('Note', location.note) }}
+</article>
 
 {% endblock %}

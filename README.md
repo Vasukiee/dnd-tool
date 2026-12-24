@@ -17,6 +17,12 @@ Gira interamente sul tuo computer, senza connessioni esterne.
    ```
    pip install -r requirements.txt
    ```
+   Su Arch e altre distribuzioni che bloccano `pip`, usa un ambiente virtuale:
+   ```
+   python -m venv .venv
+   .venv/bin/pip install -r requirements.txt
+   ```
+   e poi avvia tutto con `.venv/bin/python` al posto di `python3`.
 
 3. Inizializza il database (crea il file `campagna.db` con tutte le tabelle):
    ```
@@ -66,11 +72,82 @@ La sidebar sinistra dà accesso a:
 - **Sommario** — statistiche rapide e ultimi eventi
 - **Personaggi** — schede NPC con tutti i campi (incluso livello Oripatia)
 - **Fazioni**, **Luoghi**, **Incarichi** — cataloghi con form di modifica
+- **Indagini** — prove, quesiti e bivi da giocare con il gruppo (vedi sotto)
 - **Cronaca** — log delle sessioni
 - **Verità accertate** — fatti di lore scoperti, slegati da una singola quest
 - **Il Soggetto** — scheda del personaggio giocante
 - **Copioni** — script delle sessioni in markdown
 - **Audio** — tracce YouTube collegate a location e quest
+
+## Indagini
+
+Un'indagine è un grafo di quattro tipi di nodo:
+
+- **Prova** — si raccoglie e finisce in archivio
+- **Quesito** — una domanda con da 1 a 6 spazi, dove piazzare le prove
+- **Azione** — una scelta o un fatto del gruppo ("hanno lasciato scappare il testimone")
+- **Esito** — un'ipotesi (tappa intermedia) o una soluzione (finale)
+
+Ogni nodo può **aprirne** o **bloccarne** altri; nei quesiti è la singola
+combinazione di prove a decidere la strada. Un nodo che nessuno apre è
+disponibile dall'inizio. Il blocco vince sempre sull'apertura.
+
+Un quesito può avere **tentativi limitati**: ogni "Non regge" ne consuma uno, e quando
+finiscono la strada si chiude. Puoi far avvenire anche un'azione, che apre o blocca
+altro ("arriva l'alba").
+
+Prove e testimoni possono **sparire** dopo un certo numero di azioni: la lettera brucia,
+un testimone se ne va. Si imposta sull'oggetto in scena o sul quesito, e solo la regia
+vede il conto. È un'azione ogni risposta a "Cosa fate?"; aprire un oggetto e richiuderlo
+no. Il conto parte quando il gruppo lo vede, e ciò che è già stato preso resta loro.
+
+Per due testimonianze contrastanti, di cui solo una porta avanti: fai aprire alla
+stessa combinazione due quesiti, e collega a qualcos'altro solo uno dei due. L'altro
+si può risolvere lo stesso: la sua deduzione resta sulla lavagna, senza seguito.
+
+1. **Editor** — aggiungi i nodi e trascina il pallino di una carta su un'altra
+   per collegarle. Le immagini si incollano con Ctrl+V. Il salvataggio è automatico.
+2. **Scene** — uno sfondo fisso e le immagini che ci incolli sopra, da spostare,
+   ridimensionare, ruotare e specchiare. Dai a ogni oggetto un nome e una
+   descrizione neutra, poi aggiungi gli **esami**: cosa devono chiedere, cosa
+   scoprono e quale prova ottengono, se ce n'è una.
+3. **Nuova partita** — una per gruppo: la stessa indagine si può rigiocare.
+4. **Regia** — cliccare un oggetto lo mostra soltanto: il gruppo deve dire cosa fa.
+   *Concedi* l'esame giusto, oppure rispondi *Niente di utile* se guardano nel
+   posto sbagliato. Poi piazza le prove negli spazi e premi *Conferma*.
+   *Annulla* toglie una mossa alla volta con tutte le sue conseguenze; da ogni
+   nodo puoi forzare un'apertura, un blocco o una risposta.
+
+Grafo, scene e regia si aprono solo in vista Master.
+
+Per vedere subito un esempio completo, con due scene e cinque finali:
+
+```
+python crea_demo.py
+```
+
+Aggiunge l'indagine "DEMO — Il brindisi di mezzanotte" senza toccare le altre. Con
+`--rifai` elimina la demo che c'è già e la ricrea.
+
+### Trasmettere su Discord
+
+Dalla regia premi **Apri la live**: si apre una finestra che mostra solo ciò che
+il gruppo ha scoperto. Su Discord condividi **quella finestra**, mai la regia né
+lo schermo intero.
+
+- In regia scegli cosa va in onda: *Scena*, *Tabellone* o *Sipario* (il titolo,
+  per l'attesa e le pause).
+- Dalla live puoi cliccare gli oggetti, piazzare le prove e confermare. Gli esami si
+  concedono solo dalla regia, perché lì si legge cosa c'è da scoprire.
+  Tasti: `1` scena, `2` tabellone, `0` sipario, `Esc` chiude ciò che è aperto.
+- La lavagna si legge da sinistra a destra: quesito, prove usate, deduzione, nuovi
+  quesiti. Un quesito irrisolto finisce con un riquadro di "?": il **+** apre
+  l'archivio e lì un clic mette o toglie una prova.
+- Un clic su una nota o su una foto ne apre il testo completo. Trascina lo sfondo e
+  usa la rotella per muoverti; *Tutto* mostra la lavagna intera.
+- **Tieni la live almeno in parte visibile.** Se è tutta coperta o ridotta a icona
+  il browser può sospenderla e lo stream si blocca.
+- Il titolo dell'indagine si vede sul sipario: niente spoiler lì.
 
 ## Usare lo script da terminale
 
@@ -87,7 +164,27 @@ python3 aggiorna_sessione.py
 - **Modalità giocatrice**: la dashboard ha un toggle che nasconde NPC, location
   e quest non ancora sbloccate — utile se la giocatrice può vedere lo schermo.
   Imposta la password master con `python3 imposta_password.py`.
-- **Personalizzazione colori**: usa il tasto tavolozza in basso a sinistra
-  nella sidebar per cambiare la palette. I colori vengono salvati nel database.
+- **Colori**: la voce *Colori* in alto a destra offre tre temi pronti (Terminale,
+  Abisso, Originium) e la scelta di ogni singolo colore, compreso il *Segnale*: la
+  barretta che indica cosa è in corso. Un tema sostituisce i colori scelti a mano.
+  Tutto si salva nel database e vale anche per la live.
+- **Movimento del sommario**: *Ferma il menu*, in alto, blocca le tessere che seguono
+  il mouse. La scelta resta salvata nel browser.
+- **Rete dei personaggi**: nella scheda di un personaggio compare chi ha in comune
+  con lui fazione, luogo o incarichi, fino a nove nomi. Si aggiorna da sola; fermati
+  su un nome per leggere il motivo, cliccalo per aprirne la scheda. In vista
+  giocatrice mostra solo i personaggi già visibili.
+- **Senza rete**: caratteri e immagini sono dentro il progetto. Servono internet
+  solo i video di YouTube della pagina Audio.
 - **Copioni**: i file `.md` in `copioni/` seguono una formattazione specifica;
   apri `copioni/sessione_00_showcase.md` per vedere il formato.
+
+## Test
+
+```
+pip install pytest
+pytest
+```
+
+I test usano un database temporaneo. Per avviare l'app su un file diverso da
+`campagna.db`, imposta la variabile d'ambiente `CAMPAGNA_DB` con il suo percorso.

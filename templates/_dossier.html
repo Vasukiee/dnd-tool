@@ -1,0 +1,24 @@
+{# Pezzi comuni alle pagine di dettaglio #}
+
+{# elenco: [(id, nome, sotto)]; pagina e argomento servono a costruire i link #}
+{% macro laterale(titolo, elenco, attuale, pagina, argomento) %}
+<nav class="elenco" aria-label="{{ titolo }}">
+    <h2 class="elenco__titolo">{{ titolo }}</h2>
+    {% for id, nome, sotto in elenco %}
+    <a class="elenco__voce {% if id == attuale %}active{% endif %}" {% if id == attuale %}aria-current="page"{% endif %} href="{{ url_for(pagina, **{argomento: id}) }}">{{ nome }}{% if sotto %}<small>{{ sotto }}</small>{% endif %}</a>
+    {% endfor %}
+</nav>
+{% endmacro %}
+
+{% macro livello(n) %}<span class="livello" style="--n: {{ n }}" role="img" aria-label="livello {{ n }} su 5"></span>{% endmacro %}
+
+{% macro cella(etichetta, valore) %}<div><dt>{{ etichetta }}</dt><dd>{{ valore if valore and valore != 'None' else '—' }}</dd></div>{% endmacro %}
+
+{% macro testo(titolo, contenuto) %}
+{% if contenuto and contenuto != 'None' %}
+<section class="detail-section">
+    <h2 class="detail-section__label">{{ titolo }}</h2>
+    <p>{{ contenuto }}</p>
+</section>
+{% endif %}
+{% endmacro %}

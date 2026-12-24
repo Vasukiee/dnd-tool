@@ -4,7 +4,7 @@
 <div class="page-header">
     <p class="page-eyebrow">Cronaca della campagna</p>
     <h1 class="page-title">Copioni</h1>
-    <p class="page-meta">Lette dalla cartella <code>copioni/</code> — aggiungi un file .md lì e ricarica la pagina.</p>
+    <p class="page-meta">Letti dalla cartella <code>copioni/</code> — aggiungi un file .md lì e ricarica la pagina.</p>
 </div>
 
 {% if not sessioni %}
@@ -16,16 +16,16 @@
 
 <div class="related-list">
     {% for s in sessioni %}
-    <a href="{{ url_for('copioni_dettaglio', numero_sessione=s.numero) }}" class="related-item" style="text-decoration:none;">
+    <a href="{{ url_for('copioni_dettaglio', numero_sessione=s.numero) }}" class="related-item">
         <span>
             {% if s.is_template %}
-            <strong style="color:var(--bone);">Showcase</strong>
+            <strong>Showcase</strong>
             {% else %}
-            <strong style="color:var(--bone);">Sessione {{ s.numero }}</strong>
+            <strong>Sessione {{ s.numero }}</strong>
             {% endif %}
-            <span style="color:var(--bone-dim); margin-left:8px;">{{ s.titolo }}</span>
+            <span class="related-item__nota">{{ s.titolo }}</span>
         </span>
-        <span style="display:flex; gap:8px;">
+        <span class="related-item__lato">
             {% if not s.is_template %}
                 {% if s.completata %}
                 <span class="tag tag--vivo">Completata</span>

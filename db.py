@@ -1,7 +1,8 @@
 import os
 import sqlite3
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "campagna.db")
+# CAMPAGNA_DB permette a test e prove di usare un altro file
+DB_PATH = os.environ.get("CAMPAGNA_DB") or os.path.join(os.path.dirname(__file__), "campagna.db")
 SCHEMA_PATH = os.path.join(os.path.dirname(__file__), "schema.sql")
 
 
@@ -57,17 +58,51 @@ def _dictify(rows):
     return [dict(r) for r in rows]
 
 
-def init_db():
-    """Crea le tabelle (se non esistono) applicando lo schema.
-    Sicuro da rilanciare più volte (CREATE TABLE IF NOT EXISTS)."""
+# Colonne aggiunte dopo la prima uscita di una tabella: CREATE TABLE IF NOT
+# EXISTS non le aggiunge ai database che la tabella ce l'hanno già.
+_COLONNE_AGGIUNTE = [
+    ("nodi", "tentativi", "INTEGER NOT NULL DEFAULT 0"),
+    ("nodi", "fallimento_id", "INTEGER REFERENCES nodi(id) ON DELETE SET NULL"),
+    ("oggetti_scena", "nome", "TEXT NOT NULL DEFAULT ''"),
+    ("oggetti_scena", "descrizione", "TEXT NOT NULL DEFAULT ''"),
+    ("oggetti_scena", "esaminabile", "INTEGER NOT NULL DEFAULT 1"),
+    *((t, "scadenza", "INTEGER NOT NULL DEFAULT 0") for t in ("nodi", "oggetti_scena")),
+    *((t, "scadenza_id", "INTEGER REFERENCES nodi(id) ON DELETE SET NULL") for t in ("nodi", "oggetti_scena")),
+]
+
+
+def applica_schema():
+    """Crea le tabelle mancanti e converte quelle vecchie, senza perdere dati.
+    Sicuro da rilanciare più volte, anche dopo un'interruzione a metà."""
     conn = get_connection()
-    cur = conn.cursor()
-    with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
-        schema = f.read()
-    cur.executescript(schema)
-    conn.commit()
-    cur.close()
-    conn.close()
+    try:
+        # SQLite non sa modificare CHECK e NOT NULL: "mosse" si mette da parte, si
+        # ricrea dallo schema e si riempie di nuovo.
+        mosse = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'mosse'").fetchone()
+        if mosse and "'esame'" not in mosse["sql"]:
+            with conn:
+                conn.execute("DROP INDEX IF EXISTS idx_mosse_partita")
+                conn.execute("ALTER TABLE mosse RENAME TO mosse_vecchie")
+        with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
+            conn.executescript(f.read())
+        with conn:
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'mosse_vecchie'").fetchone():
+                conn.execute("""INSERT INTO mosse (id, partita_id, tipo, nodo_id, combinazione_id)
+                                SELECT id, partita_id, tipo, nodo_id, combinazione_id FROM mosse_vecchie""")
+                conn.execute("DROP TABLE mosse_vecchie")
+            for tabella, colonna, tipo in _COLONNE_AGGIUNTE:
+                if colonna not in {r["name"] for r in conn.execute(f"PRAGMA table_info({tabella})")}:
+                    conn.execute(f"ALTER TABLE {tabella} ADD COLUMN {colonna} {tipo}")
+            # Prima un oggetto dava la prova appena cliccato: ora la dà un suo esame
+            conn.execute("""INSERT INTO esami (oggetto_id, nodo_id)
+                            SELECT id, nodo_id FROM oggetti_scena WHERE nodo_id IS NOT NULL""")
+            conn.execute("UPDATE oggetti_scena SET nodo_id = NULL WHERE nodo_id IS NOT NULL")
+    finally:
+        conn.close()
+
+
+def init_db():
+    applica_schema()
     print("Database inizializzato.")
 
 
@@ -471,6 +506,21 @@ def get_npc_full(npc_id):
     return npc
 
 
+def get_incarichi_per_npc(solo_visibili=False):
+    """{id del personaggio: nomi degli incarichi in cui compare}"""
+    conn = get_connection()
+    try:
+        righe = conn.execute(
+            """SELECT quest_npc.npc_id, quest.nome FROM quest_npc JOIN quest ON quest.id = quest_npc.quest_id
+               WHERE quest.visibile_giocatrice = 1 OR ?""", (not solo_visibili,)).fetchall()
+    finally:
+        conn.close()
+    risultato = {}
+    for r in righe:
+        risultato.setdefault(r["npc_id"], set()).add(r["nome"])
+    return risultato
+
+
 def get_all_fazioni_full():
     conn = get_connection()
     cur = conn.cursor()
@@ -646,7 +696,8 @@ def delete_record(tabella, record_id):
         conn.close()
 
 
-def get_stats_riepilogo():
+def get_stats_riepilogo(solo_visibili=False):
+    """solo_visibili: per la vista giocatrice, dove anche un numero può svelare qualcosa"""
     conn = get_connection()
     cur = conn.cursor()
 
@@ -656,14 +707,16 @@ def get_stats_riepilogo():
         assert row is not None
         return row[0]
 
+    visibili = " AND visibile_giocatrice = 1" if solo_visibili else ""
     stats = {
-        "npc_totali": scalare("SELECT COUNT(*) FROM npc"),
-        "npc_vivi": scalare("SELECT COUNT(*) FROM npc WHERE stato = 'vivo'"),
-        "quest_attive": scalare("SELECT COUNT(*) FROM quest WHERE stato = 'attiva'"),
-        "quest_completate": scalare("SELECT COUNT(*) FROM quest WHERE stato = 'completata'"),
+        "npc_totali": scalare("SELECT COUNT(*) FROM npc WHERE 1" + visibili),
+        "quest_attive": scalare("SELECT COUNT(*) FROM quest WHERE stato = 'attiva'" + visibili),
         "fazioni_totali": scalare("SELECT COUNT(*) FROM fazioni WHERE attiva = 1"),
-        "locations_totali": scalare("SELECT COUNT(*) FROM locations"),
+        "locations_totali": scalare("SELECT COUNT(*) FROM locations WHERE 1" + visibili),
         "sessioni_giocate": scalare("SELECT COALESCE(MAX(sessione), 0) FROM eventi"),
+        "eventi_totali": scalare("SELECT COUNT(*) FROM eventi"),
+        "fatti_totali": scalare("SELECT COUNT(*) FROM fatti_accertati"),
+        "pg_totali": scalare("SELECT COUNT(*) FROM pg_stato"),
     }
     cur.close()
     conn.close()
@@ -960,6 +1013,17 @@ def set_palette_colore(variabile, valore):
     conn.commit()
     cur.close()
     conn.close()
+
+
+def sostituisci_palette(colori):
+    """Toglie le personalizzazioni e mette questi colori; {} torna al tema di base."""
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute("DELETE FROM palette_personalizzata")
+            conn.executemany("INSERT INTO palette_personalizzata (variabile, valore) VALUES (?, ?)", colori.items())
+    finally:
+        conn.close()
 
 
 if __name__ == "__main__":

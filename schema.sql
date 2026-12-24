@@ -189,3 +189,141 @@ CREATE TABLE IF NOT EXISTS impostazioni_sicurezza (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     password_master TEXT
 );
+
+
+-- ============================================================
+-- INDAGINI A BIVI
+-- Lo stato di una partita non è salvato: si ricava dalle mosse
+-- (vedi indagini_motore.py).
+-- ============================================================
+
+-- Le immagini stanno qui dentro, così il backup resta un solo file.
+CREATE TABLE IF NOT EXISTS immagini (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    impronta TEXT NOT NULL UNIQUE,       -- sha256: la stessa immagine si salva una volta
+    mime TEXT NOT NULL,
+    dati BLOB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS indagini (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    titolo TEXT NOT NULL,
+    descrizione TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS nodi (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    indagine_id INTEGER NOT NULL REFERENCES indagini(id) ON DELETE CASCADE,
+    tipo TEXT NOT NULL CHECK (tipo IN ('prova', 'quesito', 'azione', 'esito')),
+    titolo TEXT NOT NULL DEFAULT '',
+    testo TEXT NOT NULL DEFAULT '',
+    immagine_id INTEGER REFERENCES immagini(id),
+    spazi INTEGER NOT NULL DEFAULT 2 CHECK (spazi BETWEEN 1 AND 6),   -- solo quesiti
+    esito_tipo TEXT NOT NULL DEFAULT 'ipotesi' CHECK (esito_tipo IN ('ipotesi', 'soluzione')),
+    segreta INTEGER NOT NULL DEFAULT 0,                               -- solo azioni: mai in live
+    tentativi INTEGER NOT NULL DEFAULT 0,                             -- solo quesiti: 0 = illimitati
+    fallimento_id INTEGER REFERENCES nodi(id) ON DELETE SET NULL,     -- azione che avviene quando finiscono
+    scadenza INTEGER NOT NULL DEFAULT 0,                              -- solo quesiti: dopo quante azioni si chiude, 0 = mai
+    scadenza_id INTEGER REFERENCES nodi(id) ON DELETE SET NULL,       -- azione che avviene alla scadenza
+    x REAL NOT NULL DEFAULT 0,
+    y REAL NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS combinazioni (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    quesito_id INTEGER NOT NULL REFERENCES nodi(id) ON DELETE CASCADE,
+    testo TEXT NOT NULL DEFAULT ''       -- deduzione mostrata quando riesce
+);
+
+CREATE TABLE IF NOT EXISTS combinazioni_prove (
+    combinazione_id INTEGER NOT NULL REFERENCES combinazioni(id) ON DELETE CASCADE,
+    prova_id INTEGER NOT NULL REFERENCES nodi(id) ON DELETE CASCADE,
+    PRIMARY KEY (combinazione_id, prova_id)
+);
+
+-- L'origine è un nodo oppure una singola combinazione di un quesito
+CREATE TABLE IF NOT EXISTS collegamenti (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    indagine_id INTEGER NOT NULL REFERENCES indagini(id) ON DELETE CASCADE,
+    da_nodo INTEGER REFERENCES nodi(id) ON DELETE CASCADE,
+    da_combinazione INTEGER REFERENCES combinazioni(id) ON DELETE CASCADE,
+    a_nodo INTEGER NOT NULL REFERENCES nodi(id) ON DELETE CASCADE,
+    tipo TEXT NOT NULL CHECK (tipo IN ('apre', 'blocca')),
+    CHECK ((da_nodo IS NULL) <> (da_combinazione IS NULL))
+);
+
+CREATE TABLE IF NOT EXISTS partite (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    indagine_id INTEGER NOT NULL REFERENCES indagini(id) ON DELETE CASCADE,
+    nome TEXT NOT NULL,
+    attiva INTEGER NOT NULL DEFAULT 0,          -- una sola in tutta l'app
+    piazzamenti TEXT NOT NULL DEFAULT '{}',     -- JSON {quesito: [prova o null]}
+    live TEXT NOT NULL DEFAULT '{}'             -- JSON: cosa mostra la finestra live
+);
+
+CREATE TABLE IF NOT EXISTS mosse (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,       -- l'id crescente è anche l'ordine
+    partita_id INTEGER NOT NULL REFERENCES partite(id) ON DELETE CASCADE,
+    tipo TEXT NOT NULL CHECK (tipo IN ('completa', 'risolvi', 'forza_apri', 'forza_blocca', 'forza_sblocca',
+                                    'fallito', 'esame')),
+    nodo_id INTEGER REFERENCES nodi(id) ON DELETE CASCADE,          -- assente negli esami che non danno nulla
+    combinazione_id INTEGER REFERENCES combinazioni(id) ON DELETE CASCADE,
+    oggetto_id INTEGER REFERENCES oggetti_scena(id) ON DELETE SET NULL    -- solo esami: cosa hanno esaminato
+);
+
+CREATE INDEX IF NOT EXISTS idx_nodi_indagine ON nodi(indagine_id);
+CREATE INDEX IF NOT EXISTS idx_nodi_immagine ON nodi(immagine_id);
+CREATE INDEX IF NOT EXISTS idx_combinazioni_quesito ON combinazioni(quesito_id);
+CREATE INDEX IF NOT EXISTS idx_collegamenti_indagine ON collegamenti(indagine_id);
+CREATE INDEX IF NOT EXISTS idx_partite_indagine ON partite(indagine_id);
+CREATE INDEX IF NOT EXISTS idx_mosse_partita ON mosse(partita_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_partita_attiva ON partite(attiva) WHERE attiva = 1;
+
+-- Scene: uno sfondo e gli oggetti incollati sopra. Posizione (del centro) e
+-- dimensioni sono frazioni della tela, che è sempre 16:9.
+CREATE TABLE IF NOT EXISTS scene (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    indagine_id INTEGER NOT NULL REFERENCES indagini(id) ON DELETE CASCADE,
+    nome TEXT NOT NULL,
+    ordine INTEGER NOT NULL DEFAULT 0,
+    sfondo_id INTEGER REFERENCES immagini(id),
+    adattamento TEXT NOT NULL DEFAULT 'riempi' CHECK (adattamento IN ('riempi', 'adatta'))
+);
+
+CREATE TABLE IF NOT EXISTS oggetti_scena (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scena_id INTEGER NOT NULL REFERENCES scene(id) ON DELETE CASCADE,
+    immagine_id INTEGER NOT NULL REFERENCES immagini(id),
+    x REAL NOT NULL,
+    y REAL NOT NULL,
+    larghezza REAL NOT NULL,
+    altezza REAL NOT NULL,
+    rotazione REAL NOT NULL DEFAULT 0,          -- gradi
+    specchio_x INTEGER NOT NULL DEFAULT 0,
+    specchio_y INTEGER NOT NULL DEFAULT 0,
+    opacita REAL NOT NULL DEFAULT 1,
+    livello INTEGER NOT NULL DEFAULT 0,         -- più alto = più avanti
+    bloccato INTEGER NOT NULL DEFAULT 0,        -- non si sposta per sbaglio nell'editor
+    nome TEXT NOT NULL DEFAULT '',              -- nome e descrizione si vedono in live
+    descrizione TEXT NOT NULL DEFAULT '',
+    esaminabile INTEGER NOT NULL DEFAULT 1,
+    scadenza INTEGER NOT NULL DEFAULT 0,        -- dopo quante azioni sparisce, 0 = mai
+    scadenza_id INTEGER REFERENCES nodi(id) ON DELETE SET NULL,   -- azione che avviene allora
+    nodo_id INTEGER REFERENCES nodi(id) ON DELETE SET NULL,   -- non più usato: vedi esami
+    compare TEXT NOT NULL DEFAULT 'sempre' CHECK (compare IN ('sempre', 'disponibile')),
+    dopo TEXT NOT NULL DEFAULT 'resta' CHECK (dopo IN ('resta', 'sparisce'))
+);
+
+-- Cosa si ottiene esaminando un oggetto, se il gruppo chiede la cosa giusta
+CREATE TABLE IF NOT EXISTS esami (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    oggetto_id INTEGER NOT NULL REFERENCES oggetti_scena(id) ON DELETE CASCADE,
+    richiesta TEXT NOT NULL DEFAULT '',         -- cosa devono dire di fare: solo per la Master
+    nota TEXT NOT NULL DEFAULT '',              -- prova di caratteristica, CD…: solo per la Master
+    risultato TEXT NOT NULL DEFAULT '',         -- cosa legge il gruppo
+    nodo_id INTEGER REFERENCES nodi(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_esami_oggetto ON esami(oggetto_id);
+CREATE INDEX IF NOT EXISTS idx_scene_indagine ON scene(indagine_id);
+CREATE INDEX IF NOT EXISTS idx_oggetti_scena ON oggetti_scena(scena_id);

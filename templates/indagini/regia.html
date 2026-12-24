@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}{{ stato.partita.nome }} — Regia{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='indagini/indagini.css') }}">{% endblock %}
+{% block shell_class %}shell--sola{% endblock %}
+{% block main_class %}main--piena{% endblock %}
+{% block content %}
+<div class="ind-pagina" id="regia" data-partita="{{ stato.partita.id }}">
+    <header class="ind-barra">
+        <a href="{{ url_for('indagini.lista') }}" class="ind-indietro">← Indagini</a>
+        <h1 class="ind-titolo">{{ indagine.titolo }}</h1>
+        <span class="tag tag--attiva">{{ stato.partita.nome }}</span>
+        <div class="ind-in-onda" id="in-onda" role="group" aria-label="Cosa mostra la live"></div>
+        <button type="button" class="btn ind-btn" id="annulla"></button>
+        <button type="button" class="btn btn--danger ind-btn" id="azzera">Azzera</button>
+        <span class="ind-salvataggio" id="messaggio" role="status"></span>
+    </header>
+    <div class="ind-corpo ind-corpo--regia" id="corpo">
+        <section class="ind-scena-regia" id="scena-regia" aria-label="Scena">
+            <div class="ind-scena-regia__barra">
+                <label for="scelta-scena">Scena</label>
+                <select id="scelta-scena"></select>
+                <span id="scena-in-onda"></span>
+            </div>
+            <div class="ind-scena-regia__tela" id="palco"></div>
+        </section>
+        <div class="ind-tela" id="tela">
+            <button type="button" class="btn btn--ghost ind-btn ind-inquadra" id="inquadra">Inquadra tutto</button>
+        </div>
+        <aside class="ind-pannello" id="pannello"></aside>
+    </div>
+    <section class="ind-fascia">
+        <div class="ind-archivio">
+            <h2 class="ind-sottotitolo">Archivio prove</h2>
+            <div class="ind-prove" id="archivio"></div>
+        </div>
+        <div class="ind-quesito" id="quesito"></div>
+    </section>
+</div>
+<script type="application/json" id="dati">{{ stato | tojson }}</script>
+<script src="{{ url_for('static', filename='indagini/comune.js') }}"></script>
+<script src="{{ url_for('static', filename='indagini/grafo.js') }}"></script>
+<script src="{{ url_for('static', filename='indagini/scena.js') }}"></script>
+<script src="{{ url_for('static', filename='indagini/regia.js') }}"></script>
+{% endblock %}

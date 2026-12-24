@@ -1,12 +1,24 @@
 from flask import Flask, render_template, request, redirect, url_for, flash, session
 from urllib.parse import urlparse
 from werkzeug.security import check_password_hash
+import logging
 import os
 import db
 import copioni
+import indagini_partita
+import indagini_web
+import rete
+import indagini_web_scene  # noqa: F401  (aggiunge le sue pagine al blueprint)
 
 app = Flask(__name__)
 app.secret_key = "campagna-locale-non-serve-sicurezza-vera"
+
+# Un campo mai compilato è vuoto: nei moduli "None" finirebbe salvato come testo.
+# Nei dati più vecchi è già successo, quindi anche il testo "None" si legge vuoto
+app.jinja_env.finalize = lambda valore: "" if valore is None or valore == "None" else valore
+
+# Aggiunge le tabelle introdotte dagli aggiornamenti; i dati restano intatti
+db.applica_schema()
 
 # reset a True a ogni avvio del processo
 modalita_giocatrice_attiva = True
@@ -18,7 +30,7 @@ def inietta_modalita_giocatrice():
 
 @app.context_processor
 def inietta_palette():
-    return {"palette_personalizzata": db.get_palette()}
+    return {"palette_personalizzata": db.get_palette(), "temi_palette": TEMI}
 
 
 def _int_or_none(value):
@@ -33,15 +45,23 @@ def _kwargs_da_form(form, campi):
             kwargs[campo] = valore
     return kwargs
 
+# Il blueprint non può importare app (gira come __main__): legge la modalità da qui
+app.config["MODALITA_GIOCATRICE"] = lambda: modalita_giocatrice_attiva
+app.register_blueprint(indagini_web.blueprint)
+
 SESSIONE_TEMPLATE_NUMERO = 0
 
 # --- HOME ---
 
 @app.route("/")
 def home():
-    stats = db.get_stats_riepilogo()
-    eventi_recenti = db.get_eventi_recenti(n=6)
-    return render_template("home.html", active="home", stats=stats, eventi_recenti=eventi_recenti)
+    stats = db.get_stats_riepilogo(solo_visibili=modalita_giocatrice_attiva)
+    quest = [q for q in db.get_all_quest_full() if q["stato"] == "attiva"
+             and (q.get("visibile_giocatrice") or not modalita_giocatrice_attiva)]
+    # Il nome di un'indagine può essere uno spoiler: solo in vista Master
+    partita = None if modalita_giocatrice_attiva else indagini_partita.riepilogo()
+    return render_template("home.html", active="home", stats=stats, eventi_recenti=db.get_eventi_recenti(n=3),
+                           quest_attive=quest, partita=partita)
 
 # --- COPIONI ---
 
@@ -148,7 +168,10 @@ def dettaglio_npc(npc_id):
     if modalita_giocatrice_attiva and not npc.get("visibile_giocatrice"):
         flash("Questo personaggio non è ancora disponibile.")
         return redirect(url_for("lista_npc"))
-    return render_template("npc_dettaglio.html", active="npc", npc=npc)
+    tutti = [n for n in db.get_all_npc_full() if n.get("visibile_giocatrice") or not modalita_giocatrice_attiva]
+    legami = rete.disegna(npc, tutti, db.get_incarichi_per_npc(solo_visibili=modalita_giocatrice_attiva))
+    return render_template("npc_dettaglio.html", active="npc", npc=npc, legami=legami,
+                           elenco=[(n["id"], n["nome"], n["ruolo"]) for n in tutti])
 
 
 @app.route("/npc/nuovo", methods=["GET", "POST"])
@@ -228,7 +251,8 @@ def dettaglio_fazione(fazione_id):
     if not fazione:
         flash("Fazione non trovata.")
         return redirect(url_for("lista_fazioni"))
-    return render_template("fazioni_dettaglio.html", active="fazioni", fazione=fazione)
+    return render_template("fazioni_dettaglio.html", active="fazioni", fazione=fazione,
+                           elenco=[(f["id"], f["nome"], f["relazione_pg"]) for f in db.get_all_fazioni_full()])
 
 
 @app.route("/fazioni/nuova", methods=["GET", "POST"])
@@ -290,7 +314,9 @@ def dettaglio_location(location_id):
     if modalita_giocatrice_attiva and not location.get("visibile_giocatrice"):
         flash("Questo luogo non è ancora disponibile.")
         return redirect(url_for("lista_locations"))
-    return render_template("locations_dettaglio.html", active="locations", location=location)
+    return render_template("locations_dettaglio.html", active="locations", location=location,
+                           elenco=[(l["id"], l["nome"], l["tipo"]) for l in db.get_all_locations_full()
+                                   if l.get("visibile_giocatrice") or not modalita_giocatrice_attiva])
 
 
 @app.route("/locations/nuova", methods=["GET", "POST"])
@@ -360,7 +386,9 @@ def dettaglio_quest(quest_id):
     if modalita_giocatrice_attiva and not quest.get("visibile_giocatrice"):
         flash("Questo incarico non è ancora disponibile.")
         return redirect(url_for("lista_quest"))
-    return render_template("quest_dettaglio.html", active="quest", quest=quest)
+    return render_template("quest_dettaglio.html", active="quest", quest=quest,
+                           elenco=[(q["id"], q["nome"], q["stato"]) for q in db.get_all_quest_full()
+                                   if q.get("visibile_giocatrice") or not modalita_giocatrice_attiva])
 
 
 @app.route("/quest/nuova", methods=["GET", "POST"])
@@ -754,7 +782,37 @@ _VARIABILI_PALETTE = {
     "--gold", "--gold-bright",
     "--rust", "--rust-bright",
     "--verdigris", "--verdigris-bright",
+    "--carta", "--inchiostro", "--segnale",
 }
+
+
+def _tema(chiave, nome, campione, **colori):
+    return {"chiave": chiave, "nome": nome, "campione": campione,
+            "colori": {"--" + c.replace("_", "-"): v for c, v in colori.items()}}
+
+
+# "terminale" è quello di style.css: sceglierlo vuol dire togliere ogni personalizzazione
+TEMI = [
+    _tema("terminale", "Terminale", ("#0e1214", "#eef3f5", "#27b4e6")),
+    _tema("abisso", "Abisso", ("#061a26", "#e4f4f2", "#5fdcca"),
+          ink="#061a26", ink_raised="#0b2937", ink_line="#27505f", bone="#e6f6f4", bone_dim="#96bdc2",
+          gold="#5fdcca", gold_bright="#a5f3e4", rust="#7d3a30", rust_bright="#ff8a6b",
+          verdigris="#2f7d86", verdigris_bright="#7cc7f0", carta="#e4f4f2", inchiostro="#06222e", segnale="#ff8a6b"),
+    _tema("originium", "Originium", ("#101112", "#f4f3ef", "#ffc61a"),
+          ink="#101112", ink_raised="#1a1b1d", ink_line="#3c3e43", bone="#f4f3ef", bone_dim="#aaa9a2",
+          gold="#ffc61a", gold_bright="#ffdb70", rust="#7a2a20", rust_bright="#ff5f49",
+          verdigris="#3f7a5a", verdigris_bright="#7ed6a2", carta="#f4f3ef", inchiostro="#101112", segnale="#ff5a36"),
+]
+
+
+@app.route("/palette/tema", methods=["POST"])
+def scegli_tema():
+    dati = request.get_json(silent=True)
+    tema = next((t for t in TEMI if isinstance(dati, dict) and t["chiave"] == dati.get("tema")), None)
+    if tema is None:
+        return {"ok": False}, 400
+    db.sostituisci_palette(tema["colori"])
+    return {"ok": True}
 
 
 @app.route("/palette", methods=["POST"])
@@ -770,5 +828,14 @@ def salva_palette():
     return {"ok": True}
 
 
+class _SenzaLetture(logging.Filter):
+    """Regia e live rileggono lo stato di continuo: nel terminale coprirebbero tutto."""
+
+    def filter(self, record):
+        messaggio = record.getMessage()
+        return not ("/stato HTTP" in messaggio and '" 200' in messaggio)
+
+
 if __name__ == "__main__":
+    logging.getLogger("werkzeug").addFilter(_SenzaLetture())
     app.run(debug=True, port=5000)

@@ -4,10 +4,9 @@
 <div class="page-header">
     <p class="page-eyebrow">Colonna sonora</p>
     <h1 class="page-title">Audio</h1>
-</div>
-
-<div class="actions-row" style="margin-bottom: 24px;">
-    <a href="{{ url_for('audio_nuova') }}" class="btn">+ Nuova traccia</a>
+    <div class="page-header__azioni">
+        <a href="{{ url_for('audio_nuova') }}" class="btn">+ Nuova traccia</a>
+    </div>
 </div>
 
 <div class="filtri-categoria">
@@ -52,7 +51,7 @@
             <div class="card__footer">
                 <form method="post" action="{{ url_for('audio_elimina', traccia_id=t.id) }}"
                       onsubmit="return confirm('Eliminare questa traccia?');">
-                    <button type="submit" class="btn btn--danger" style="font-size:0.7rem; padding:6px 12px;">Elimina</button>
+                    <button type="submit" class="btn btn--danger btn--piccolo">Elimina</button>
                 </form>
             </div>
         </div>

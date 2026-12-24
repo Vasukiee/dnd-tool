@@ -1,3 +1,4 @@
+{% from "_icone.html" import icona %}
 <!DOCTYPE html>
 <html lang="it">
 <head>
@@ -14,80 +15,37 @@
     }
     </style>
     {% endif %}
+    {% block head %}{% endblock %}
 </head>
-<body>
-<div class="shell">
-    <nav class="sidebar">
-        <p class="sidebar__title">Il Registro</p>
-        <p class="sidebar__subtitle">Sorveglianza di campagna</p>
-        <div class="nav">
-            <a class="nav__item {% if active == 'home' %}active{% endif %}" href="{{ url_for('home') }}">
-                <span>Sommario</span>
-            </a>
-            <a class="nav__item {% if active == 'npc' %}active{% endif %}" href="{{ url_for('lista_npc') }}">
-                <span>Personaggi</span>
-            </a>
-            <a class="nav__item {% if active == 'fazioni' %}active{% endif %}" href="{{ url_for('lista_fazioni') }}">
-                <span>Fazioni</span>
-            </a>
-            <a class="nav__item {% if active == 'locations' %}active{% endif %}" href="{{ url_for('lista_locations') }}">
-                <span>Luoghi</span>
-            </a>
-            <a class="nav__item {% if active == 'quest' %}active{% endif %}" href="{{ url_for('lista_quest') }}">
-                <span>Incarichi</span>
-            </a>
-            <a class="nav__item {% if active == 'eventi' %}active{% endif %}" href="{{ url_for('lista_eventi') }}">
-                <span>Cronaca</span>
-            </a>
-            <a class="nav__item {% if active == 'fatti' %}active{% endif %}" href="{{ url_for('lista_fatti') }}">
-                <span>Verità accertate</span>
-            </a>
-            <a class="nav__item {% if active == 'pg' %}active{% endif %}" href="{{ url_for('pg_lista_page') }}">
-                <span>I Soggetti</span>
-            </a>
-            <a href="{{ url_for('copioni_indice') }}"
-               class="nav__item {% if active=='copioni' %}active{% endif %}">
-                <span>Copioni</span>
-            </a>
-            <a href="{{ url_for('audio_lista') }}"
-               class="nav__item {% if active=='audio' %}active{% endif %}">
-                Audio
-            </a>
-
-        </div>
-
-        <!-- Pannello personalizzazione colori -->
+<body data-e="{{ active }}">
+<div class="shell {% block shell_class %}{% endblock %}">
+    <header class="stato">
+        <a class="stato__nome" href="{{ url_for('home') }}">Il Registro</a>
+        <form method="post" action="{{ url_for('toggle_modalita_giocatrice') }}" class="modalita-toggle" data-attiva="{{ 'true' if modalita_giocatrice else 'false' }}">
+            <button type="submit" class="stato__btn" title="{{ 'Mostra sezioni da master' if modalita_giocatrice else 'Nascondi sezioni da master' }}">{{ icona('chiuso' if modalita_giocatrice else 'aperto') }}{{ 'Vista giocatrice' if modalita_giocatrice else 'Vista Master' }}</button>
+            {% if active == 'home' %}<button type="button" class="stato__btn stato__btn--moto" id="moto-btn" title="Il menu segue il mouse"><span data-moto="si">{{ icona('fermo') }}Ferma il menu</span><span data-moto="no" hidden>{{ icona('moto') }}Muovi il menu</span></button>{% endif %}
+            <button type="button" class="stato__btn" id="palette-btn" title="Personalizza colori">{{ icona('colori') }}Colori</button>
+        </form>
+        <time class="stato__ora" id="ora"></time>
         <div id="palette-panel" class="palette-panel" hidden>
-            <p class="palette-panel__title">Colori</p>
+            <div class="palette-temi" role="group" aria-label="Temi pronti">
+                {% for t in temi_palette %}<button type="button" class="palette-tema" data-tema="{{ t.chiave }}">
+                    <span class="palette-tema__campione" style="background: linear-gradient(100deg, {{ t.campione[0] }} 45%, {{ t.campione[1] }} 45% 75%, {{ t.campione[2] }} 75%)"></span>{{ t.nome }}</button>{% endfor %}
+            </div>
             <div id="palette-list"></div>
         </div>
-
-        <form method="post" action="{{ url_for('toggle_modalita_giocatrice') }}" class="modalita-toggle" data-attiva="{{ 'true' if modalita_giocatrice else 'false' }}">
-            <button type="submit" class="modalita-toggle__btn" title="{{ 'Mostra sezioni da master' if modalita_giocatrice else 'Nascondi sezioni da master' }}">
-                {% if modalita_giocatrice %}
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/>
-                    <line x1="1" y1="1" x2="23" y2="23"/>
-                </svg>
-                {% else %}
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
-                    <circle cx="12" cy="12" r="3"/>
-                </svg>
-                {% endif %}
-            </button>
-            <button type="button" class="modalita-toggle__btn" id="palette-btn" title="Personalizza colori">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="13.5" cy="6.5" r="1.5" fill="currentColor" stroke="none"/>
-                    <circle cx="17.5" cy="10.5" r="1.5" fill="currentColor" stroke="none"/>
-                    <circle cx="8.5" cy="7.5" r="1.5" fill="currentColor" stroke="none"/>
-                    <circle cx="6.5" cy="12.5" r="1.5" fill="currentColor" stroke="none"/>
-                    <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>
-                </svg>
-            </button>
-        </form>
+    </header>
+    <nav class="barra" aria-label="Sezioni">
+        {% for chiave, pagina, nome in [
+            ('home', 'home', 'Sommario'), ('indagini', 'indagini.lista', 'Indagini'), ('copioni', 'copioni_indice', 'Copioni'),
+            ('audio', 'audio_lista', 'Audio'), ('quest', 'lista_quest', 'Incarichi'), ('eventi', 'lista_eventi', 'Cronaca'),
+            ('fatti', 'lista_fatti', 'Verità'), ('pg', 'pg_lista_page', 'Soggetti'), ('npc', 'lista_npc', 'Personaggi'),
+            ('fazioni', 'lista_fazioni', 'Fazioni'), ('locations', 'lista_locations', 'Luoghi'),
+        ] %}
+        <a class="barra__voce {% if active == chiave %}active{% endif %}" {% if active == chiave %}aria-current="page"{% endif %} data-e="{{ chiave }}" href="{{ url_for(pagina) }}"><span class="emblema"></span>{{ nome }}</a>
+        {% endfor %}
     </nav>
-    <main class="main">
+    <main class="main {% block main_class %}{% endblock %}">
         {% with messages = get_flashed_messages() %}
         {% if messages %}
         {% for message in messages %}
@@ -118,15 +76,29 @@
         });
     }
 
+    /* ---- ora ---- */
+    var ora = document.getElementById("ora");
+    (function segna() {
+        ora.textContent = new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+        setTimeout(segna, 5000);
+    })();
+
+    /* ---- sul telefono la barra scorre: porta in vista la voce attiva ---- */
+    var barra = document.querySelector(".barra"), voce = barra.querySelector(".active");
+    if (voce) barra.scrollLeft = voce.offsetLeft - (barra.clientWidth - voce.offsetWidth) / 2;
+
     /* ---- pannello palette ---- */
     var VARIABILI = [
         { css: "--ink",              label: "Sfondo principale" },
-        { css: "--ink-raised",       label: "Sfondo card / sezioni" },
+        { css: "--ink-raised",       label: "Menu e pannelli" },
         { css: "--ink-line",         label: "Bordi e separatori" },
         { css: "--bone",             label: "Testo principale" },
         { css: "--bone-dim",         label: "Testo attenuato" },
+        { css: "--carta",            label: "Placche chiare" },
+        { css: "--inchiostro",       label: "Testo sulle placche" },
         { css: "--gold",             label: "Accento primario" },
         { css: "--gold-bright",      label: "Accento hover / evidenziato" },
+        { css: "--segnale",          label: "Segnale: in corso, novità" },
         { css: "--rust",             label: "Allerta / errore" },
         { css: "--rust-bright",      label: "Allerta / errore (chiaro)" },
         { css: "--verdigris",        label: "Conferma / successo" },
@@ -174,6 +146,16 @@
             list.appendChild(row);
         });
     }
+
+    document.querySelectorAll("[data-tema]").forEach(function (b) {
+        b.addEventListener("click", function () {
+            fetch("/palette/tema", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ tema: b.dataset.tema })
+            }).then(function (r) { if (r.ok) window.location.reload(); });
+        });
+    });
 
     var paletteBtn = document.getElementById("palette-btn");
     var palettePanel = document.getElementById("palette-panel");

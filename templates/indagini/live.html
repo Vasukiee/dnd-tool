@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='indagini/indagini.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='indagini/live.css') }}">
+    {% if palette_personalizzata %}
+    <style>:root { {% for var, val in palette_personalizzata.items() %}{{ var }}: {{ val }}; {% endfor %} }</style>
+    {% endif %}
+</head>
+<body class="live">
+    <main class="live__quadro" id="quadro">
+        <section class="live__vista live__vista--sipario fondale" id="vista-sipario">
+            <h1 class="live__titolo" id="titolo"></h1>
+        </section>
+        <section class="live__vista" id="vista-scena"></section>
+        <section class="live__vista live__vista--tabellone fondale" id="vista-tabellone">
+            <div class="lav" id="lavagna"></div>
+            <p class="lav__targa" id="targa"></p>
+            <div class="lav__zoom">
+                <button type="button" tabindex="-1" id="zoom-meno" aria-label="Rimpicciolisci">−</button>
+                <button type="button" tabindex="-1" id="zoom-tutto">Tutto</button>
+                <button type="button" tabindex="-1" id="zoom-piu" aria-label="Ingrandisci">+</button>
+            </div>
+            <button type="button" tabindex="-1" class="lav__apri-archivio" id="apri-archivio">Archivio prove <span id="quante"></span></button>
+            <aside class="lav__lato lav__archivio" id="archivio" aria-label="Archivio prove">
+                <h2>Archivio prove</h2>
+                <p id="archivio-aiuto"></p>
+                <button type="button" tabindex="-1" class="lav__chiudi" id="chiudi-archivio" aria-label="Chiudi">×</button>
+                <div class="lav__elenco" id="elenco"></div>
+            </aside>
+            <aside class="lav__lato lav__fascicolo" id="fascicolo" aria-label="Lettura"></aside>
+            <p class="lav__sottotitolo" id="sottotitolo" role="status"></p>
+        </section>
+        <div class="live__velo" id="velo"><article class="live__scheda" id="scheda"></article></div>
+        <p class="live__avviso" id="avviso" role="status">Non regge</p>
+    </main>
+    <script type="application/json" id="dati">{{ stato | tojson }}</script>
+    <script src="{{ url_for('static', filename='indagini/comune.js') }}"></script>
+    <script src="{{ url_for('static', filename='indagini/lavagna.js') }}"></script>
+    <script src="{{ url_for('static', filename='indagini/scena.js') }}"></script>
+    <script src="{{ url_for('static', filename='indagini/live.js') }}"></script>
+</body>
+</html>

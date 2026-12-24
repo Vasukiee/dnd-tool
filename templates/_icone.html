@@ -1,0 +1,10 @@
+{# Icone a tratto, 24x24. Uso: {{ icona('colori') }}
+   Le sagome delle sezioni stanno in static/emblemi: basta data-e="npc" su un elemento. #}
+{% set _tratti = {
+    'aperto': '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    'chiuso': '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM4 20L20 4"/>',
+    'moto': '<path d="M3 9c4-5 8 3 12-1 2-2 4-2 6-1M3 16c4-5 8 3 12-1 2-2 4-2 6-1"/>',
+    'fermo': '<path d="M8 5v14M16 5v14"/>',
+    'colori': '<path d="M12 3l9 9-9 9-9-9zM12 3v18"/>',
+} %}
+{% macro icona(nome) %}<svg class="icona" viewBox="0 0 24 24" aria-hidden="true">{{ _tratti[nome] | safe }}</svg>{% endmacro %}

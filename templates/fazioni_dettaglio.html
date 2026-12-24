@@ -1,32 +1,34 @@
 {% extends "base.html" %}
+{% from "_dossier.html" import laterale, cella, testo %}
 {% block title %}{{ fazione.nome }} — Il Registro{% endblock %}
+{% block main_class %}main--dossier{% endblock %}
 {% block content %}
+{{ laterale('Fazioni', elenco, fazione.id, 'dettaglio_fazione', 'fazione_id') }}
 
-<div class="page-header">
-    <p class="page-eyebrow">Fazione {% if fazione.nome_popolare %}· {{ fazione.nome_popolare }}{% endif %}</p>
-    <h1 class="page-title">{{ fazione.nome }}</h1>
-    <p class="page-meta">
-        <span class="tag tag--{{ fazione.relazione_pg }}">{{ fazione.relazione_pg }}</span>
-        {% if not fazione.attiva %}<span class="tag tag--morto" style="margin-left:6px;">disciolta</span>{% endif %}
-    </p>
-</div>
+<article class="dossier" data-lettera="{{ fazione.nome.strip()[:1] }}">
+<header class="dossier__testa">
+    <div>
+        <p class="page-eyebrow">{{ fazione.nome_popolare or 'Fazione' }}</p>
+        <h1 class="dossier__nome {{ 'dossier__nome--lungo' if fazione.nome | length > 22 }}">{{ fazione.nome }}</h1>
+        <p class="page-meta"><span class="tag tag--{{ fazione.relazione_pg }}">{{ fazione.relazione_pg }}</span>{% if not fazione.attiva %} <span class="tag tag--morto">disciolta</span>{% endif %}</p>
+    </div>
+    <div class="actions-row">
+    <a class="btn" href="{{ url_for('edita_fazione', fazione_id=fazione.id) }}">Modifica</a>
+    <form method="POST" action="{{ url_for('elimina_fazione', fazione_id=fazione.id) }}" onsubmit="return confirm('Eliminare definitivamente questa fazione dal registro?');">
+        <button type="submit" class="btn btn--danger">Elimina</button>
+    </form>
+    </div>
+</header>
 
-<div class="detail-section">
-    <p class="detail-section__label">Dati</p>
-    <div class="field-row"><span class="field-row__label">Territorio</span><span>{{ fazione.territorio or '—' }}</span></div>
-    <div class="field-row"><span class="field-row__label">Stato attuale</span><span>{{ fazione.stato_attuale or '—' }}</span></div>
-</div>
-
-{% if fazione.ideologia %}
-<div class="detail-section">
-    <p class="detail-section__label">Ideologia</p>
-    <p>{{ fazione.ideologia }}</p>
-</div>
-{% endif %}
+<dl class="celle">
+    {{ cella('Territorio', fazione.territorio) }}
+    {{ cella('Stato attuale', fazione.stato_attuale) }}
+</dl>
+{{ testo('Ideologia', fazione.ideologia) }}
 
 {% if fazione.membri %}
-<div class="detail-section">
-    <p class="detail-section__label">Membri noti</p>
+<section class="detail-section">
+    <h2 class="detail-section__label">Membri noti</h2>
     <div class="related-list">
         {% for m in fazione.membri %}
         <a class="related-item" href="{{ url_for('dettaglio_npc', npc_id=m.id) }}">
@@ -35,12 +37,12 @@
         </a>
         {% endfor %}
     </div>
-</div>
+</section>
 {% endif %}
 
 {% if fazione.territori %}
-<div class="detail-section">
-    <p class="detail-section__label">Territori controllati</p>
+<section class="detail-section">
+    <h2 class="detail-section__label">Territori controllati</h2>
     <div class="related-list">
         {% for t in fazione.territori %}
         <a class="related-item" href="{{ url_for('dettaglio_location', location_id=t.id) }}">
@@ -48,21 +50,9 @@
         </a>
         {% endfor %}
     </div>
-</div>
+</section>
 {% endif %}
-
-{% if fazione.note %}
-<div class="detail-section">
-    <p class="detail-section__label">Note libere</p>
-    <p>{{ fazione.note }}</p>
-</div>
-{% endif %}
-
-<div class="actions-row">
-    <a class="btn btn--ghost" href="{{ url_for('edita_fazione', fazione_id=fazione.id) }}">Modifica</a>
-    <form method="POST" action="{{ url_for('elimina_fazione', fazione_id=fazione.id) }}" onsubmit="return confirm('Eliminare definitivamente questa fazione dal registro?');" style="display:inline;">
-        <button type="submit" class="btn btn--danger">Elimina</button>
-    </form>
-</div>
+{{ testo('Note', fazione.note) }}
+</article>
 
 {% endblock %}

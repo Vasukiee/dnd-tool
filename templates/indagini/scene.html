@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ indagine.titolo }} — Scene{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='indagini/indagini.css') }}">{% endblock %}
+{% block shell_class %}shell--sola{% endblock %}
+{% block main_class %}main--piena{% endblock %}
+{% block content %}
+<div class="ind-pagina" id="scene" data-indagine="{{ indagine.id }}">
+    <header class="ind-barra">
+        <a href="{{ url_for('indagini.lista') }}" class="ind-indietro">← Indagini</a>
+        <h1 class="ind-titolo">{{ indagine.titolo }}</h1>
+        <a class="btn btn--ghost ind-btn" href="{{ url_for('indagini.editor', indagine_id=indagine.id) }}">Vai al grafo</a>
+        <span class="ind-salvataggio" id="salvataggio" role="status">Salvato</span>
+    </header>
+    <div class="ind-corpo ind-corpo--scene">
+        <nav class="ind-pannello ind-elenco-scene" id="elenco" aria-label="Scene"></nav>
+        <div class="ind-tela ind-tela--scena" id="tela"></div>
+        <aside class="ind-pannello" id="pannello"></aside>
+    </div>
+</div>
+<script type="application/json" id="dati">{{ dati | tojson }}</script>
+<script src="{{ url_for('static', filename='indagini/comune.js') }}"></script>
+<script src="{{ url_for('static', filename='indagini/salvataggio.js') }}"></script>
+<script src="{{ url_for('static', filename='indagini/scena.js') }}"></script>
+<script src="{{ url_for('static', filename='indagini/scene-editor.js') }}"></script>
+{% endblock %}
