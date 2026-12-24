@@ -950,7 +950,8 @@ function scriviBozza() {
     const testo = document.getElementById('editor-textarea').value;
     const stato = document.getElementById('bozza-stato');
     try {
-        if (_impronta + testo !== _testoBozza) {
+        // Riscritta anche se un'altra scheda l'ha recuperata o scartata
+        if (_impronta + testo !== _testoBozza || localStorage.getItem(_miaBozza) === null) {
             localStorage.setItem(_miaBozza, JSON.stringify({ testo, impronta: _impronta, quando: Date.now() }));
             _testoBozza = _impronta + testo;
             stato.textContent = ' · bozza delle ' + new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
