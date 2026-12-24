@@ -175,6 +175,10 @@ python3 aggiorna_sessione.py
   Abisso, Originium) e la scelta di ogni singolo colore, compreso il *Segnale*: la
   barretta che indica cosa è in corso. Un tema sostituisce i colori scelti a mano.
   Tutto si salva nel database e vale anche per la live.
+- **Ingresso PRTS**: la prima volta che si apre il sommario dopo un avvio compare la
+  schermata PRTS, e *ENTRA* fa partire un accesso di scena. Non protegge nulla: la
+  vera password è quella della vista Master. Il nome si cambia in `app.py`, alla riga
+  `OPERATORE`.
 - **Movimento del sommario**: *Ferma il menu*, in alto, blocca le tessere che seguono
   il mouse. La scelta resta salvata nel browser.
 - **Rete dei personaggi**: nella scheda di un personaggio compare chi ha in comune

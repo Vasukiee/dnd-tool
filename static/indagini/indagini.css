@@ -74,7 +74,7 @@
     padding: 20px;
     position: relative;
     z-index: 4;
-    background: var(--retino) right bottom no-repeat, var(--vetro);
+    background: var(--trama) right bottom no-repeat, var(--vetro);
     box-shadow: -10px 0 24px -12px rgb(0 0 0 / 0.7);
     display: flex;
     flex-direction: column;
@@ -159,8 +159,9 @@ button.ind-avviso:hover { filter: brightness(1.3); }
     touch-action: none;
     cursor: grab;
     user-select: none;
-    background-image: radial-gradient(circle, color-mix(in srgb, var(--bone-dim) 45%, transparent) 1px, transparent 1.5px);
-    background-size: var(--grafo-passo) var(--grafo-passo);
+    --riga: color-mix(in srgb, var(--bone-dim) 9%, transparent);
+    background-image: linear-gradient(var(--riga) 1px, transparent 1px), linear-gradient(90deg, var(--riga) 1px, transparent 1px);
+    background-size: calc(var(--grafo-passo) * 4) calc(var(--grafo-passo) * 4);
     background-position: var(--grafo-x) var(--grafo-y);
 }
 .grafo:active { cursor: grabbing; }
@@ -198,7 +199,7 @@ button.ind-avviso:hover { filter: brightness(1.3); }
 }
 :is(.carta, .nota, .foto__quadro, .ignoto__riquadro, .ind-prova, .ind-spazio)::after {
     inset: var(--spessore);
-    background: var(--ombra-tipo, none) right -14px bottom -16px / 118px no-repeat, var(--retino) right bottom no-repeat, var(--fondo);
+    background: var(--ombra-tipo, none) right -14px bottom -16px / 118px no-repeat, var(--trama) right bottom no-repeat, var(--fondo);
 }
 .carta--prova, .nota--prova { --emblema: url(/static/emblemi/nodo-prova.svg); --ombra-tipo: url(/static/emblemi/fondo-prova.svg); }
 .carta--quesito, .nota--quesito { --tinta: var(--carta); --emblema: url(/static/emblemi/nodo-quesito.svg); --ombra-tipo: url(/static/emblemi/fondo-quesito.svg); }

@@ -11,10 +11,9 @@ body.live button { font: inherit; color: inherit; }
 .live__vista { position: absolute; inset: 0; overflow: clip; opacity: 0; visibility: hidden; transition: opacity 0.5s, visibility 0s 0.5s; }
 .live__vista--in-onda { opacity: 1; visibility: visible; transition: opacity 0.5s; }
 
-.live .fondale { z-index: 0; background: radial-gradient(90% 90% at 72% 12%, color-mix(in srgb, var(--ink), var(--bone) 9%), var(--ink) 70%); }
-.live .fondale::before { opacity: 0.34; }
-.live .fondale::after { opacity: 0.8; }
-.live .live__vista--tabellone::after { opacity: 0.42; }
+.live .fondale { z-index: 0; background: radial-gradient(75% 85% at 74% 6%, color-mix(in srgb, var(--ink), var(--gold) 21%), transparent 72%), radial-gradient(60% 70% at 8% 96%, color-mix(in srgb, var(--ink), var(--bone) 11%), transparent 75%), var(--ink); }
+.live .fondale::before { opacity: 0.5; }
+.live .live__vista--tabellone::before { opacity: 0.26; }
 
 .live__vista--sipario { display: grid; align-content: center; padding: 0 9%; }
 .live__titolo { position: relative; margin: 0; font-family: var(--font-display); font-stretch: 58%; font-weight: 700; font-size: 11em; line-height: 0.9; overflow-wrap: anywhere; text-wrap: balance; text-shadow: 0 0.05em 0.2em rgb(0 0 0 / 0.6); }
@@ -81,7 +80,7 @@ body.live .ignoto__piu { width: 52px; height: 52px; flex: none; font-size: 34px;
 .ignoto--aperto .spazio:not(.spazio--pieno) { background: rgb(0 0 0 / 0.5); }
 .ignoto--aperto .spazio .foto__quadro { height: 116px; }
 .spazio__togli { position: absolute; top: 0; right: 0; display: grid; place-items: center; width: 28px; height: 28px; font-size: 17px; color: var(--bone); background: var(--ink); }
-body.live .ignoto__conferma { display: block; width: 100%; margin-top: 18px; padding: 10px 11px 13px; font-family: var(--font-display); font-stretch: 72%; font-weight: 700; font-size: 23px; line-height: 1.1; color: var(--su-pieno); background: var(--retino) right bottom no-repeat, var(--pieno); border: none; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), inset 0 -4px 0 rgb(0 0 0 / 0.2); }
+body.live .ignoto__conferma { display: block; width: 100%; margin-top: 18px; padding: 10px 11px 13px; font-family: var(--font-display); font-stretch: 72%; font-weight: 700; font-size: 23px; line-height: 1.1; color: var(--su-pieno); background: var(--trama) right bottom no-repeat, var(--pieno); border: none; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), inset 0 -4px 0 rgb(0 0 0 / 0.2); }
 body.live .ignoto__conferma:disabled { opacity: 0.3; }
 .lav--a-fuoco .nota, .lav--a-fuoco .voce--foto { opacity: 0.45; }
 
@@ -89,10 +88,10 @@ body.live .ignoto__conferma:disabled { opacity: 0.3; }
 .lav__targa { position: absolute; top: 0.75em; left: 1.05em; max-width: 60%; margin: 0; font-family: var(--font-display); font-stretch: 62%; font-weight: 700; font-size: 2.7em; line-height: 1; pointer-events: none; text-shadow: 0 0 0.4em var(--ink); }
 .lav__zoom { position: absolute; bottom: 1.6em; left: 50%; display: flex; gap: 1px; transform: translateX(-50%); }
 body.live .lav__zoom button, body.live .lav__apri-archivio { min-width: 2.6em; height: 2.6em; padding: 0 1em 0.15em; font-family: var(--font-display); font-stretch: 76%; font-weight: 600; font-size: 1.15em; color: var(--bone); background: linear-gradient(170deg, color-mix(in srgb, var(--ink-raised), var(--bone) 19%), color-mix(in srgb, var(--ink-raised), var(--bone) 9%)); border: none; box-shadow: 0 9px 18px -7px rgb(0 0 0 / 0.75), inset 0 1px 0 rgb(255 255 255 / 0.14), inset 0 -3px 0 rgb(0 0 0 / 0.25); }
-body.live .lav__apri-archivio { position: absolute; right: 1.9em; bottom: 1.4em; height: 2.9em; padding: 0 1.3em 0.15em; font-stretch: 70%; font-weight: 700; font-size: 1.4em; color: var(--su-pieno); background: var(--retino) right bottom no-repeat, var(--pieno); }
+body.live .lav__apri-archivio { position: absolute; right: 1.9em; bottom: 1.4em; height: 2.9em; padding: 0 1.3em 0.15em; font-stretch: 70%; font-weight: 700; font-size: 1.4em; color: var(--su-pieno); background: var(--trama) right bottom no-repeat, var(--pieno); }
 #quante { margin-left: 0.55em; }
 .lav--a-fuoco .lav__zoom, .live__vista:has(.lav__lato--aperto) .lav__apri-archivio { display: none; }
-.lav__lato { position: absolute; top: 0; right: 0; bottom: 0; width: 27%; color: var(--bone); background: var(--retino) right bottom no-repeat, var(--ink-raised); box-shadow: -1em 0 2.4em -0.6em rgb(0 0 0 / 0.8), inset 0.35em 0 0 var(--pieno); transform: translateX(110%); visibility: hidden; transition: transform 0.35s cubic-bezier(0.3, 0.7, 0.2, 1), visibility 0s 0.35s; }
+.lav__lato { position: absolute; top: 0; right: 0; bottom: 0; width: 27%; color: var(--bone); background: var(--trama) right bottom no-repeat, var(--ink-raised); box-shadow: -1em 0 2.4em -0.6em rgb(0 0 0 / 0.8), inset 0.35em 0 0 var(--pieno); transform: translateX(110%); visibility: hidden; transition: transform 0.35s cubic-bezier(0.3, 0.7, 0.2, 1), visibility 0s 0.35s; }
 .lav__lato--aperto { transform: none; visibility: visible; transition: transform 0.35s cubic-bezier(0.3, 0.7, 0.2, 1); }
 .lav__lato h2 { margin: 0; font-family: var(--font-display); font-stretch: 62%; font-weight: 700; font-size: 2.7em; line-height: 0.98; overflow-wrap: anywhere; }
 .lav__archivio { display: flex; flex-direction: column; padding: 1.5em 1.3em; }
@@ -120,7 +119,7 @@ body.live .lav__riga { display: flex; align-items: center; gap: 0.9em; flex: non
 
 .live__velo { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, 0.62); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.35s, visibility 0s 0.35s; }
 .live__velo--in-onda { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity 0.35s; }
-.live__scheda { position: relative; display: flex; flex-direction: column; max-width: 46em; min-width: 26em; max-height: 41em; padding: 1.7em 2.4em 2em; text-align: left; background: var(--retino) right bottom no-repeat, linear-gradient(170deg, color-mix(in srgb, var(--ink-raised), var(--bone) 10%), var(--ink-raised) 60%); border-top: 0.5em solid var(--segnale); box-shadow: 0 2em 4em -1em rgb(0 0 0 / 0.9); }
+.live__scheda { position: relative; display: flex; flex-direction: column; max-width: 46em; min-width: 26em; max-height: 41em; padding: 1.7em 2.4em 2em; text-align: left; background: var(--trama) right bottom no-repeat, linear-gradient(170deg, color-mix(in srgb, var(--ink-raised), var(--bone) 10%), var(--ink-raised) 60%); border-top: 0.5em solid var(--segnale); box-shadow: 0 2em 4em -1em rgb(0 0 0 / 0.9); }
 .live__velo--in-onda .live__scheda { animation: compare 0.35s ease-out; }
 .live__scheda--chiusa { border-top-color: var(--rust-bright); }
 .live__scheda--chiusa h2 { text-decoration: line-through; text-decoration-thickness: 0.06em; }
@@ -148,7 +147,7 @@ body.live .lav__riga { display: flex; align-items: center; gap: 0.9em; flex: non
     line-height: 1.1;
     text-align: center;
     color: #fff;
-    background: var(--retino) right bottom no-repeat, color-mix(in srgb, var(--rust-bright) 68%, #000);
+    background: var(--trama) right bottom no-repeat, color-mix(in srgb, var(--rust-bright) 68%, #000);
     box-shadow: 0 0.15em 0.4em rgb(0 0 0 / 0.6);
     transform: translateY(-50%);
     opacity: 0;

@@ -3,6 +3,7 @@ from urllib.parse import urlparse
 from werkzeug.security import check_password_hash
 import logging
 import os
+import time
 import db
 import copioni
 import cronaca
@@ -60,6 +61,11 @@ SESSIONE_TEMPLATE_NUMERO = 0
 
 # --- HOME ---
 
+# Il nome che si compila da solo nell'ingresso PRTS: è scena, non una vera utenza
+OPERATORE = "Prof. Vxnitas"
+# L'ingresso si mostra una volta per ogni avvio dell'app, non a ogni ritorno al sommario
+AVVIO = str(int(time.time()))
+
 @app.route("/")
 def home():
     stats = db.get_stats_riepilogo(solo_visibili=modalita_giocatrice_attiva)
@@ -67,7 +73,7 @@ def home():
              and (q.get("visibile_giocatrice") or not modalita_giocatrice_attiva)]
     # Il nome di un'indagine può essere uno spoiler: solo in vista Master
     partita = None if modalita_giocatrice_attiva else indagini_partita.riepilogo()
-    return render_template("home.html", active="home", stats=stats, eventi_recenti=db.get_eventi_recenti(n=3),
+    return render_template("home.html", active="home", operatore=OPERATORE, avvio=AVVIO, stats=stats, eventi_recenti=db.get_eventi_recenti(n=3),
                            quest_attive=quest, partita=partita)
 
 # --- COPIONI ---

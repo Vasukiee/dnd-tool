@@ -18,6 +18,7 @@
     {% block head %}{% endblock %}
 </head>
 <body data-e="{{ active }}">
+{% block sopra %}{% endblock %}
 <div class="shell {% block shell_class %}{% endblock %}">
     <header class="stato">
         <a class="stato__nome" href="{{ url_for('home') }}">Il Registro</a>

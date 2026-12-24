@@ -101,3 +101,19 @@ def test_ogni_sezione_ha_la_sua_sagoma(client):
 def test_il_movimento_si_ferma_solo_dal_sommario(client):
     assert 'id="moto-btn"' in client.get("/").get_data(as_text=True)
     assert 'id="moto-btn"' not in client.get("/npc").get_data(as_text=True)
+
+
+def test_ingresso_prts_solo_sul_sommario(client):
+    pagina = client.get("/").get_data(as_text=True)
+    assert "ENTRA" in pagina and "Prof. Vxnitas" in pagina and registro.AVVIO in pagina
+    assert 'id="prts"' not in client.get("/npc").get_data(as_text=True)
+    # è solo scena: nessun campo vero, nulla da inviare
+    assert "<input" not in pagina.split('id="prts"')[1].split("</section>")[0]
+
+
+def test_i_disegni_citati_dallo_stile_esistono():
+    for foglio in ("style.css", "indagini/indagini.css", "indagini/live.css"):
+        stile = open(os.path.join(RADICE, "static", foglio), encoding="utf-8").read()
+        for percorso in re.findall(r"url\(([^)]+)\)", stile):
+            radice = RADICE if percorso.startswith("/") else os.path.join(RADICE, "static", os.path.dirname(foglio))
+            assert os.path.exists(os.path.join(radice, percorso.lstrip("/"))), (foglio, percorso)

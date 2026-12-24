@@ -2,6 +2,102 @@
 {% from "_dossier.html" import quando %}
 {% block title %}Il Registro — Sommario{% endblock %}
 {% block main_class %}main--home{% endblock %}
+{% block sopra %}
+<div class="prts" id="prts" role="dialog" aria-modal="true" aria-label="Ingresso PRTS">
+    <p class="prts__sigla"><b>PRTS</b><span>Synthesize Information</span><span>Analysis OS</span></p>
+    <button type="button" class="prts__salta" id="prts-salta">Salta</button>
+    <div class="prts__centro">
+        <svg class="prts__rombo" viewBox="0 0 320 320" aria-hidden="true">
+            <g fill="#fff" font-size="176" font-weight="600" font-stretch="112%" text-anchor="middle" style="filter: drop-shadow(0 4px 5px rgb(40 50 56 / .38))">
+                <text x="104" y="150">P</text><text x="219" y="150">R</text><text x="104" y="306">T</text><text x="219" y="306">S</text>
+            </g>
+            <path d="M160 14L306 160L160 306L14 160Z" fill="none" stroke="#0b0d0e" stroke-width="20" style="filter: drop-shadow(0 4px 4px rgb(40 50 56 / .3))"/>
+            <g fill="#0b0d0e"><path d="M158 86h4v28h-4zM158 206h4v28h-4zM54 158.5h212v3H54z"/>
+                <g font-size="33" font-weight="700" text-anchor="middle" style="font-stretch: 125%" transform="skewX(-12)"><text x="193" y="152">RHODES</text><text x="201" y="191">ISLAND</text></g>
+            </g>
+        </svg>
+        <p class="prts__nome">RHODES ISLAND</p>
+        <button type="button" class="prts__entra" id="prts-entra">ENTRA</button>
+    </div>
+    <section class="prts__modulo" aria-label="Accesso in corso">
+        <h2>Accesso operatore</h2>
+        <div class="prts__campi">
+            <p class="prts__campo"><span>Nome utente</span><output id="prts-utente"></output></p>
+            <p class="prts__campo"><span>Password</span><output id="prts-password" aria-label="Password nascosta"></output></p>
+            <p class="prts__stato" role="status"><span id="prts-stato"></span><span id="prts-quanto"></span></p>
+            <div class="prts__pista"><div class="prts__pieno" id="prts-pieno"></div></div>
+        </div>
+    </section>
+    <p class="prts__firma">Powered by <b>Rhodes Island</b></p>
+</div>
+<noscript><style>.prts { display: none; }</style></noscript>
+<script>
+/* Ingresso di scena: non chiede né controlla nulla. La vera password resta
+   quella della vista Master. */
+(function () {
+    var AVVIO = {{ avvio | tojson }}, UTENTE = {{ operatore | tojson }};
+    var prts = document.getElementById("prts"), visto = null;
+    try { visto = sessionStorage.getItem("prts"); } catch (_) { /* si mostra e basta */ }
+    if (visto === AVVIO) { prts.remove(); return; }
+
+    function trova(id) { return document.getElementById("prts-" + id); }
+    var calma = matchMedia("(prefers-reduced-motion: reduce)").matches, finito = false;
+    var fuori = null;       // il sommario, irraggiungibile finché l'ingresso è aperto
+
+    document.addEventListener("DOMContentLoaded", function () {
+        fuori = document.querySelector(".shell");
+        if (!finito) fuori.inert = true;
+        trova("entra").focus();
+    });
+
+    function attendi(ms) { return new Promise(function (r) { setTimeout(r, calma ? Math.min(ms, 120) : ms); }); }
+
+    async function scrivi(id, testo, ritmo) {
+        var campo = trova(id);
+        campo.parentNode.classList.add("prts__campo--attivo");
+        if (calma) campo.textContent = testo;
+        for (var i = campo.textContent.length + 1; i <= testo.length && !finito; i++) {
+            campo.textContent = testo.slice(0, i);
+            await attendi(ritmo);
+        }
+        campo.parentNode.classList.remove("prts__campo--attivo");
+    }
+
+    async function stato(testo, quanto, ms) {
+        if (finito) return;
+        trova("stato").textContent = testo;
+        trova("quanto").textContent = quanto + "%";
+        trova("pieno").style.setProperty("--fatto", quanto / 100);
+        await attendi(ms);
+    }
+
+    function apri() {
+        if (finito) return;
+        finito = true;
+        try { sessionStorage.setItem("prts", AVVIO); } catch (_) { /* tornerà al prossimo caricamento */ }
+        if (fuori) fuori.inert = false;
+        prts.classList.add("prts--apri");
+        setTimeout(function () { prts.remove(); }, calma ? 0 : 850);
+    }
+
+    trova("entra").addEventListener("click", async function () {
+        trova("entra").disabled = true;
+        prts.classList.add("prts--accesso");
+        await attendi(750);
+        await scrivi("utente", UTENTE, 65);
+        await attendi(220);
+        await scrivi("password", "••••••••••", 55);
+        await attendi(250);
+        await stato("Verifica delle credenziali", 34, 600);
+        await stato("Autorizzazione confermata", 71, 550);
+        await stato("Collegamento al Registro", 100, 500);
+        await stato("Benvenuta, " + UTENTE, 100, 850);
+        apri();
+    });
+    trova("salta").addEventListener("click", apri);
+})();
+</script>
+{% endblock %}
 {% block content %}
 
 {% macro tessera(chiave, pagina, nome, numero=None, classe='') %}
