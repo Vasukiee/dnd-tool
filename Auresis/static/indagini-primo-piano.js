@@ -72,6 +72,7 @@ window.IndaginiPrimoPiano = (function () {
         function attendi(ms) { liberoDa = Date.now() + ms; }
 
         function prossimo() {
+            clearTimeout(timer); // chi c'era poteva ancora aspettare la sua immagine
             corrente = coda.shift() || null;
             if (!corrente) { spegni(); return; }
             grafo.classList.add('primo-piano-aperto');
@@ -91,6 +92,7 @@ window.IndaginiPrimoPiano = (function () {
         }
 
         function entra(c) {
+            if (corrente !== c || c.el) return;
             const rivelazione = eRivelazione(c.n);
             const el = rivelazione ? creaRivelazione(c.n) : creaScheda(c.n, !c.senzaImmagine);
             box.appendChild(el);

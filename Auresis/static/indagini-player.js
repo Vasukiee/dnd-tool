@@ -767,7 +767,7 @@
         const aree = [];
         perLista.forEach(a => perBiglietto.forEach(b => {
             const area = Object.assign({ x1: 0, y1: 0, x2: W, y2: H }, a, b);
-            if (area.x2 - area.x1 >= W * 0.45 && area.y2 - area.y1 >= H * 0.35) aree.push(area);
+            if (area.x2 - area.x1 >= W * 0.45 && area.y2 - area.y1 >= H * 0.25) aree.push(area);
         }));
         return aree;
     }
@@ -786,9 +786,9 @@
         const lista = esploraBox.offsetWidth ? relativo(esploraBox.getBoundingClientRect()) : null;
         const b = spunti.ingombro();
         const biglietto = b ? relativo(b) : null;
-        const coperta = v => [lista, biglietto].some(o => o && c.rett.some(r =>
+        const coperti = v => c.rett.filter(r => [lista, biglietto].some(o => o &&
             v.tx + r.x1 * v.s < o.x2 && v.tx + r.x2 * v.s > o.x1 &&
-            v.ty + r.y1 * v.s < o.y2 && v.ty + r.y2 * v.s > o.y1));
+            v.ty + r.y1 * v.s < o.y2 && v.ty + r.y2 * v.s > o.y1)).length;
         const adatta = area => {
             const w = area.x2 - area.x1, h = area.y2 - area.y1;
             const s = Math.min(w / c.w, h / c.h, SCALA_MAX);
@@ -798,10 +798,10 @@
                 ty: area.y1 + Math.max(0, (h - c.h * s) / 2) - c.y * s
             };
         };
-        const viste = areeLibere(svgRect.width, svgRect.height, lista, biglietto).map(adatta);
-        // La più grande in cui niente finisce coperto; se non c'è, tutto lo schermo
-        pz = viste.filter(v => !coperta(v))
-            .reduce((m, v) => (!m || v.s > m.s ? v : m), null) || viste[0];
+        // Vince la vista che copre meno; a parità, la più grande
+        pz = areeLibere(svgRect.width, svgRect.height, lista, biglietto).map(adatta)
+            .map(v => ({ v, n: coperti(v) }))
+            .reduce((m, x) => (x.n < m.n || (x.n === m.n && x.v.s > m.v.s) ? x : m)).v;
         applyPZ(animato);
         // Un fit fatto su un grafo vuoto (es. pagina aperta sulla scena
         // lavagna) non vale: si rifà quando compare il primo nodo.
