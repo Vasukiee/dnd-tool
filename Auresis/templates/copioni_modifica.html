@@ -194,6 +194,7 @@
     position: sticky; bottom: 0; z-index: 5;
     padding-bottom: 14px; background: var(--ink);
 }
+@media (max-width: 700px) { .command-trigger { display: none; } }  /* coprirebbe l'indicatore: c'è la lente in alto */
 .editor-non-salvato { font-family: var(--font-mono); font-size: 0.75rem; color: var(--gold-bright); }
 .editor-avviso {
     display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px;
@@ -838,7 +839,7 @@ let _salvato = null;      // la sorgente com'è nel database, per quel che sappi
 let _saveTimer = null;
 let _inCorso = false;
 let _ripeti = false;      // Ctrl+S premuto durante un salvataggio
-let _incerto = null;      // testo partito senza risposta: forse è arrivato
+let _incerti = [];        // testi partiti senza risposta: forse sono arrivati
 let _conflitto = null;
 
 function nonSalvato() {
@@ -867,24 +868,30 @@ async function salva() {
     stato.textContent = 'Salvataggio…';
     stato.className = 'editor-save-stato';
     let problema = null;
+    // Una richiesta appesa bloccherebbe anche i salvataggi dopo. Il limite è
+    // sopra il minuto che il sito impiega a svegliarsi.
+    const limite = new AbortController();
+    const scadenza = setTimeout(() => limite.abort(), 100000);
     try {
         const r = await fetch(_saveUrl, {
             method: 'POST',
+            signal: limite.signal,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ contenuto: testo, impronta: _impronta }),
         });
-        const dati = await r.json().catch(() => ({}));
+        const dati = await r.json().catch(e => { if (limite.signal.aborted) throw e; return {}; });
         if (r.ok && dati.ok) {
             _impronta = dati.impronta;
             _salvato = sorgente;
-            _incerto = _conflitto = null;
+            _incerti = [];
+            _conflitto = null;
             stato.textContent = '✓ Salvato';
             stato.className = 'editor-save-stato editor-save-stato--ok';
             _saveTimer = setTimeout(() => { stato.textContent = ''; }, 2500);
-        } else if (dati.conflitto && dati.contenuto === _incerto) {
+        } else if (dati.conflitto && _incerti.includes(dati.contenuto)) {
             // Il «cambiamento» è il nostro salvataggio di prima, rimasto senza risposta
             _impronta = dati.impronta;
-            _incerto = null;
+            _incerti = [];
             _ripeti = true;
         } else if (dati.conflitto) {
             _conflitto = dati;
@@ -899,14 +906,17 @@ async function salva() {
                 ? 'Non salvato: la pagina è aperta da troppo tempo. Il testo è nella bozza: ricarica la pagina e premi «Recupera la bozza». Le immagini appena incollate vanno rimesse.'
                 : 'Non salvato: la pagina è aperta da troppo tempo e va ricaricata, ma la bozza non è riuscita. Prima copia il testo da qualche altra parte.'];
         } else {
-            if (r.status >= 500) _incerto = testo;
+            if (r.status >= 500) _incerti.push(testo);
             problema = ['Non salvato: ' + (dati.errore || `il sito ha risposto con l'errore ${r.status}.`) + ' Il testo è ancora qui.'];
         }
     } catch (e) {
-        _incerto = testo;
+        _incerti.push(testo);
         problema = ['Non salvato: il sito non risponde. Controlla la connessione e riprova: il testo è ancora qui.'];
     }
+    clearTimeout(scadenza);
     _inCorso = false;
+    // Il riquadro aperto mostrerebbe una versione superata: si riapre dall'avviso
+    document.getElementById('versione-nuova').close();
     if (problema) stato.textContent = '';
     mostraProblema(...(problema || ['']));
     seguiBozza();
