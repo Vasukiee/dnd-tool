@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_dossier.html" import quando %}
 {% block title %}Il Registro — Sommario{% endblock %}
 {% block main_class %}main--home{% endblock %}
 {% block content %}
@@ -11,7 +12,9 @@
 {% endmacro %}
 
 <section class="avvio">
-    <h1 class="avvio__sessione"><span>Sessione</span> {{ '%02d' % stats.sessioni_giocate }}</h1>
+    {% set ultimo = eventi_recenti[0] if eventi_recenti %}
+    <h1 class="avvio__sessione"><span>{{ 'Episodio %s, sessione' % ultimo.episodio_numero if ultimo and ultimo.episodio_numero else 'Sessione' }}</span> {{ '%02d' % (ultimo.sessione if ultimo else 0) }}</h1>
+    {% if ultimo and ultimo.episodio_titolo %}<p class="avvio__episodio">{{ ultimo.episodio_titolo }}</p>{% endif %}
     {% if partita %}
     <a class="btn btn--grande" data-e="indagini" href="{{ url_for('indagini.regia', partita_id=partita.id) }}"><span class="emblema"></span>Apri la regia</a>
     {% else %}
@@ -52,7 +55,7 @@
 <section class="nastro" aria-label="Ultimi eventi">
     <h2 class="targa">Ultimi eventi</h2>
     {% for e in eventi_recenti %}
-    <a class="nastro__evento" href="{{ url_for('lista_eventi') }}"><small>Sessione {{ e.sessione }}</small>{{ e.riassunto }}</a>
+    <a class="nastro__evento" href="{{ url_for('lista_eventi') }}"><small>{{ quando(e) }}</small>{{ e.riassunto }}</a>
     {% else %}
     <p class="nastro__evento">La cronaca è ancora vuota. Dopo la prossima sessione, <a href="{{ url_for('nuovo_evento') }}">registra il primo evento</a>.</p>
     {% endfor %}

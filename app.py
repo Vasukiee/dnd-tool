@@ -5,6 +5,7 @@ import logging
 import os
 import db
 import copioni
+import cronaca
 import indagini_partita
 import indagini_web
 import rete
@@ -16,6 +17,9 @@ app.secret_key = "campagna-locale-non-serve-sicurezza-vera"
 # Un campo mai compilato è vuoto: nei moduli "None" finirebbe salvato come testo.
 # Nei dati più vecchi è già successo, quindi anche il testo "None" si legge vuoto
 app.jinja_env.finalize = lambda valore: "" if valore is None or valore == "None" else valore
+
+if not os.environ.get("CAMPAGNA_DB"):
+    db.copia_di_sicurezza()     # prima di qualunque conversione
 
 # Aggiunge le tabelle introdotte dagli aggiornamenti; i dati restano intatti
 db.applica_schema()
@@ -34,7 +38,10 @@ def inietta_palette():
 
 
 def _int_or_none(value):
-    return int(value) if value else None
+    try:
+        return int(value) if value else None
+    except ValueError:
+        return None
 
 
 def _kwargs_da_form(form, campi):
@@ -498,37 +505,150 @@ def scollega_quest_da_npc(npc_id, quest_id):
 
 # --- EVENTI ---
 
+_VISTE_CRONACA = ("episodi", "sessioni")
+
+
+def _numero(valore):
+    """Un numero di sessione o di episodio, o None se non è valido."""
+    numero = _int_or_none(valore)
+    return numero if numero and 1 <= numero <= 9999 else None
+
+
+def _episodio_scelto(valore):
+    """L'id di un episodio che esiste, o None."""
+    episodio_id = _int_or_none(valore)
+    return episodio_id if episodio_id in {e["id"] for e in db.get_all_episodi()} else None
+
+
+def _torna_in_cronaca(episodio_id=None):
+    """Riapre l'episodio su cui si stava lavorando (0: gli eventi senza episodio)."""
+    return redirect(url_for("lista_eventi", aperto=episodio_id or 0, _anchor=f"episodio-{episodio_id or 0}"))
+
+
 @app.route("/eventi")
 def lista_eventi():
-    eventi_list = db.get_all_eventi()
-    return render_template("eventi_lista.html", active="eventi", eventi_list=eventi_list)
+    eventi, episodi = db.get_all_eventi(), db.get_all_episodi()
+    if request.args.get("vista") in _VISTE_CRONACA:
+        session["cronaca"] = request.args["vista"]
+    vista = session.get("cronaca") or ("episodi" if episodi else "sessioni")
+    gruppi = cronaca.per_episodi(eventi, episodi) if vista == "episodi" else cronaca.per_sessioni(eventi)
+    return render_template("eventi_lista.html", active="eventi", vista=vista, gruppi=gruppi, episodi=episodi,
+                           aperto=_int_or_none(request.args.get("aperto")),
+                           prossimo=episodi[0]["numero"] + 1 if episodi else 1)
+
+
+def _salva_evento(salva, messaggio):
+    """Legge il modulo e chiama salva(**campi); restituisce la risposta, o None se manca qualcosa."""
+    sessione, riassunto = _numero(request.form.get("sessione")), request.form.get("riassunto", "").strip()
+    if sessione is None or not riassunto:
+        flash("Servono un riassunto e un numero di sessione da 1 in su.")
+        return None
+    episodio_id = _episodio_scelto(request.form.get("episodio_id"))
+    salva(
+        sessione=sessione,
+        riassunto=riassunto,
+        conseguenze_attive=request.form.get("conseguenze_attive", "").strip() or None,
+        location_id=_int_or_none(request.form.get("location_id")),
+        episodio_id=episodio_id,
+    )
+    flash(messaggio)
+    return _torna_in_cronaca(episodio_id)
+
+
+def _modulo_evento(evento, nuovo):
+    return render_template("eventi_form.html", active="eventi", evento=evento, nuovo=nuovo,
+                           locations=db.get_all_locations(), episodi=db.get_all_episodi())
+
+
+def _evento_dal_modulo():
+    """Se qualcosa non va, quello che era già scritto non si perde."""
+    return {**request.form, "location_id": _int_or_none(request.form.get("location_id")),
+            "episodio_id": _int_or_none(request.form.get("episodio_id"))}
 
 
 @app.route("/eventi/nuovo", methods=["GET", "POST"])
 def nuovo_evento():
     if request.method == "POST":
-        location_id = _int_or_none(request.form.get("location_id"))
-        db.add_evento(
-            sessione=int(request.form["sessione"]),
-            riassunto=request.form["riassunto"],
-            conseguenze_attive=request.form.get("conseguenze_attive", "").strip() or None,
-            location_id=location_id,
-        )
-        flash("Evento registrato nella cronaca.")
-        return redirect(url_for("lista_eventi"))
+        return (_salva_evento(db.add_evento, "Evento registrato nella cronaca.")
+                or _modulo_evento(_evento_dal_modulo(), nuovo=True))
+    # Di solito si scrive dell'ultima sessione, o di quella da cui si arriva
+    ultimo = next(iter(db.get_eventi_recenti(n=1)), None) or {}
+    if "episodio_id" in request.args:
+        proposta = {"episodio_id": _int_or_none(request.args["episodio_id"]),
+                    "sessione": _numero(request.args.get("sessione"))}
+    else:
+        proposta = {"episodio_id": ultimo.get("episodio_id"), "sessione": ultimo.get("sessione")}
+    return _modulo_evento(proposta, nuovo=True)
 
-    locations = db.get_all_locations()
-    return render_template("eventi_form.html", active="eventi", locations=locations)
+
+@app.route("/eventi/<int:evento_id>/modifica", methods=["GET", "POST"])
+def modifica_evento(evento_id):
+    evento = db.get_evento(evento_id)
+    if evento is None:
+        flash("Evento non trovato.")
+        return redirect(url_for("lista_eventi"))
+    if request.method == "POST":
+        return (_salva_evento(lambda **campi: db.aggiorna_evento(evento_id, **campi), "Evento aggiornato.")
+                or _modulo_evento(_evento_dal_modulo(), nuovo=False))
+    return _modulo_evento(evento, nuovo=False)
+
+
+@app.route("/eventi/sposta", methods=["POST"])
+def sposta_sessione():
+    da_sessione, sessione = _int_or_none(request.form.get("da_sessione")), _numero(request.form.get("sessione"))
+    scelto = request.form.get("episodio_id") or None
+    episodio_id = _episodio_scelto(scelto)
+    if da_sessione is None or sessione is None:
+        flash("Il numero della sessione deve essere da 1 in su.")
+    elif scelto and episodio_id is None:
+        flash("Quell'episodio non esiste più.")
+    elif db.sposta_sessione(_int_or_none(request.form.get("da_episodio")), da_sessione, episodio_id, sessione):
+        flash("Sessione spostata.")
+        return _torna_in_cronaca(episodio_id)
+    return redirect(url_for("lista_eventi"))
+
+
+def _salva_episodio(salva, messaggio):
+    numero = _numero(request.form.get("numero"))
+    if numero is None:
+        flash("Il numero dell'episodio deve essere da 1 in su.")
+    else:
+        try:
+            salva(numero, request.form.get("titolo", "").strip())
+            flash(messaggio)
+        except db.NumeroOccupato:
+            flash(f"C'è già un episodio {numero}.")
+    return redirect(url_for("lista_eventi"))
+
+
+@app.route("/episodi/nuovo", methods=["POST"])
+def nuovo_episodio():
+    session["cronaca"] = "episodi"      # altrimenti non lo si vedrebbe comparire
+    return _salva_episodio(db.add_episodio, "Episodio aggiunto.")
+
+
+@app.route("/episodi/<int:episodio_id>/modifica", methods=["POST"])
+def modifica_episodio(episodio_id):
+    return _salva_episodio(lambda numero, titolo: db.aggiorna_episodio(episodio_id, numero, titolo),
+                           "Episodio aggiornato.")
+
+
+@app.route("/episodi/<int:episodio_id>/elimina", methods=["POST"])
+def elimina_episodio(episodio_id):
+    db.elimina_episodio(episodio_id)
+    flash("Episodio eliminato. I suoi eventi sono rimasti in cronaca, senza episodio.")
+    return redirect(url_for("lista_eventi"))
 
 
 @app.route("/eventi/<int:evento_id>/elimina", methods=["POST"])
 def elimina_evento(evento_id):
+    evento = db.get_evento(evento_id) or {}
     try:
         db.delete_record("eventi", evento_id)
         flash("Evento eliminato dalla cronaca.")
     except db.EliminazioneBloccata as e:
         flash(str(e))
-    return redirect(url_for("lista_eventi"))
+    return _torna_in_cronaca(evento.get("episodio_id"))
 
 
 # --- FATTI ACCERTATI ---

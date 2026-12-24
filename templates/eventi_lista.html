@@ -2,37 +2,115 @@
 {% block title %}Cronaca — Il Registro{% endblock %}
 {% block content %}
 
+{# Una sessione: il numero a sinistra, i suoi eventi a destra #}
+{% macro sessione(s, con_episodio) %}
+<section class="timeline-item">
+    <h3 class="timeline-item__session">Sessione {{ s.sessione }}
+        {% if con_episodio and s.episodio_numero %}<small>Episodio {{ s.episodio_numero }}{% if s.episodio_titolo %}: {{ s.episodio_titolo }}{% endif %}</small>{% endif %}
+    </h3>
+    <div class="timeline-item__eventi">
+        {% for e in s.eventi %}
+        <article class="timeline-item__body">
+            <p>{{ e.riassunto }}</p>
+            {% if e.location_nome %}<p class="timeline-item__luogo">A {{ e.location_nome }}</p>{% endif %}
+            {% if e.conseguenze_attive %}<p class="timeline-item__consequence">{{ e.conseguenze_attive }}</p>{% endif %}
+            <div class="timeline-item__azioni">
+                <a class="btn btn--ghost btn--piccolo" href="{{ url_for('modifica_evento', evento_id=e.id) }}">Modifica</a>
+                <form method="POST" action="{{ url_for('elimina_evento', evento_id=e.id) }}" onsubmit="return confirm('Eliminare questo evento dalla cronaca?');">
+                    <button type="submit" class="btn btn--danger btn--piccolo">Elimina</button>
+                </form>
+            </div>
+        </article>
+        {% endfor %}
+        <div class="actions-row">
+            <a class="btn btn--ghost btn--piccolo" href="{{ url_for('nuovo_evento', episodio_id=s.episodio_id or '', sessione=s.sessione) }}">+ Evento</a>
+            <details class="numero">
+                <summary class="btn btn--ghost btn--piccolo">Sposta sessione</summary>
+                <form method="post" action="{{ url_for('sposta_sessione') }}">
+                    <input type="hidden" name="da_episodio" value="{{ s.episodio_id }}">
+                    <input type="hidden" name="da_sessione" value="{{ s.sessione }}">
+                    <label>Episodio
+                        <select name="episodio_id" class="form-input form-input--largo">
+                            <option value="">— nessuno —</option>
+                            {% for ep in episodi %}<option value="{{ ep.id }}" {% if ep.id == s.episodio_id %}selected{% endif %}>{{ ep.numero }}{% if ep.titolo %}: {{ ep.titolo }}{% endif %}</option>{% endfor %}
+                        </select>
+                    </label>
+                    <label>Sessione <input type="number" name="sessione" class="form-input" min="1" max="9999" required value="{{ s.sessione }}"></label>
+                    <button type="submit" class="btn btn--piccolo">Salva</button>
+                </form>
+            </details>
+        </div>
+    </div>
+</section>
+{% endmacro %}
+
+{% macro modulo_episodio(azione, numero, titolo) %}
+<form method="post" action="{{ azione }}">
+    <label>Episodio <input type="number" name="numero" class="form-input" min="1" max="9999" required value="{{ numero }}"></label>
+    <label>Titolo <input type="text" name="titolo" class="form-input form-input--largo" maxlength="120" placeholder="facoltativo" value="{{ titolo }}"></label>
+    <button type="submit" class="btn btn--piccolo">Salva</button>
+</form>
+{% endmacro %}
+
 <div class="page-header">
-    <p class="page-eyebrow">Log delle sessioni</p>
+    <p class="page-eyebrow">Episodi e sessioni</p>
     <h1 class="page-title">Cronaca</h1>
     <div class="page-header__azioni">
         <a class="btn" href="{{ url_for('nuovo_evento') }}">+ Registra evento</a>
     </div>
 </div>
 
-{% if eventi_list %}
-<div class="timeline">
-    {% for e in eventi_list %}
-    <div class="timeline-item">
-        <div class="timeline-item__session">Sessione {{ e.sessione }}</div>
-        <div class="timeline-item__body">
-            <p>{{ e.riassunto }}</p>
-            {% if e.location_nome %}<p class="timeline-item__luogo">A {{ e.location_nome }}</p>{% endif %}
-            {% if e.conseguenze_attive %}
-            <p class="timeline-item__consequence">{{ e.conseguenze_attive }}</p>
-            {% endif %}
-            <form method="POST" action="{{ url_for('elimina_evento', evento_id=e.id) }}" onsubmit="return confirm('Eliminare questo evento dalla cronaca?');">
-                <button type="submit" class="btn btn--danger btn--piccolo">Elimina</button>
-            </form>
-        </div>
-    </div>
-    {% endfor %}
+<div class="cronaca-barra">
+    <nav class="filtri-categoria" aria-label="Raggruppa la cronaca">
+        {% for chiave, nome in [('episodi', 'Per episodi'), ('sessioni', 'Per sessioni')] %}
+        <a class="filtro-pill {% if vista == chiave %}filtro-pill--attivo{% endif %}" href="{{ url_for('lista_eventi', vista=chiave) }}"{% if vista == chiave %} aria-current="page"{% endif %}>{{ nome }}</a>
+        {% endfor %}
+    </nav>
+    <details class="numero">
+        <summary class="btn btn--ghost btn--piccolo">+ Nuovo episodio</summary>
+        {{ modulo_episodio(url_for('nuovo_episodio'), prossimo, '') }}
+    </details>
 </div>
-{% else %}
+
+{% if not gruppi %}
 <div class="empty-state">
     <p class="empty-state__title">La cronaca è vuota.</p>
-    <p>Registra il primo evento dopo la tua prossima sessione di gioco.</p>
+    <p>Crea un episodio e registra il primo evento dopo la tua prossima sessione di gioco.</p>
 </div>
+{% elif vista == 'episodi' %}
+{% for g in gruppi %}
+{# aperto quello su cui si lavorava, o il più recente #}
+<details class="episodio" id="episodio-{{ g.id or 0 }}" {% if (g.id or 0) == aperto or (loop.first and aperto is none) %}open{% endif %} data-lettera="{{ g.numero }}">
+    <summary class="episodio__testa">
+        <span class="episodio__numero">{{ 'Episodio %s' % g.numero if g.id else 'Senza episodio' }}</span>
+        {% if g.titolo %}<span class="episodio__titolo">{{ g.titolo }}</span>{% endif %}
+        <span class="episodio__conto">{{ g.sessioni | length }} {{ 'sessione' if g.sessioni | length == 1 else 'sessioni' }}, {{ g.quanti }} {{ 'evento' if g.quanti == 1 else 'eventi' }}</span>
+    </summary>
+    <div class="episodio__corpo">
+        {% if g.id %}
+        <div class="actions-row">
+            <a class="btn btn--ghost btn--piccolo" href="{{ url_for('nuovo_evento', episodio_id=g.id, sessione=g.sessioni[0].sessione if g.sessioni else 1) }}">+ Evento</a>
+            <details class="numero">
+                <summary class="btn btn--ghost btn--piccolo">Numero e titolo</summary>
+                {{ modulo_episodio(url_for('modifica_episodio', episodio_id=g.id), g.numero, g.titolo) }}
+            </details>
+            <form method="post" action="{{ url_for('elimina_episodio', episodio_id=g.id) }}" onsubmit="return confirm('Eliminare questo episodio? I suoi eventi restano in cronaca, senza episodio.');">
+                <button type="submit" class="btn btn--danger btn--piccolo">Elimina episodio</button>
+            </form>
+        </div>
+        {% elif episodi %}
+        <p class="tenue">Con «Sposta sessione» puoi assegnare questi eventi a un episodio, una sessione alla volta.</p>
+        {% endif %}
+        {% if g.sessioni %}
+        <div class="timeline">{% for s in g.sessioni %}{{ sessione(s, False) }}{% endfor %}</div>
+        {% else %}
+        <p class="tenue">Ancora nessun evento.</p>
+        {% endif %}
+    </div>
+</details>
+{% endfor %}
+{% else %}
+<div class="timeline timeline--larga">{% for s in gruppi %}{{ sessione(s, True) }}{% endfor %}</div>
 {% endif %}
 
 {% endblock %}

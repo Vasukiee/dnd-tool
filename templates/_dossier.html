@@ -14,6 +14,8 @@
 
 {% macro cella(etichetta, valore) %}<div><dt>{{ etichetta }}</dt><dd>{{ valore if valore and valore != 'None' else '—' }}</dd></div>{% endmacro %}
 
+{% macro quando(e) %}{% if e.episodio_numero %}Episodio {{ e.episodio_numero }}, sessione {{ e.sessione }}{% else %}Sessione {{ e.sessione }}{% endif %}{% endmacro %}
+
 {% macro testo(titolo, contenuto) %}
 {% if contenuto and contenuto != 'None' %}
 <section class="detail-section">

@@ -1,0 +1,122 @@
+"""La cronaca divisa in episodi e sessioni."""
+import re
+
+import pytest
+
+import app as registro
+import cronaca
+import db
+
+
+@pytest.fixture
+def storia(database):
+    """Episodio 1 con due sessioni, episodio 2 in cui il conto riparte da 1, e un evento sciolto."""
+    uno, due = db.add_episodio(1, "La baia"), db.add_episodio(2, "La cattedrale")
+    db.add_evento(1, "Sbarco", episodio_id=uno)
+    db.add_evento(2, "Naufragio", episodio_id=uno)
+    db.add_evento(1, "Portone", episodio_id=due)
+    db.add_evento(1, "Custode", episodio_id=due)
+    db.add_evento(9, "Prologo")
+    return uno, due
+
+
+def leggi(risposta):
+    return risposta.get_data(as_text=True)
+
+
+def test_per_episodi(storia):
+    gruppi = cronaca.per_episodi(db.get_all_eventi(), db.get_all_episodi())
+    assert [(g["numero"], g["quanti"], [(s["sessione"], [e["riassunto"] for e in s["eventi"]]) for s in g["sessioni"]])
+            for g in gruppi] == [
+        (2, 2, [(1, ["Custode", "Portone"])]),
+        (1, 2, [(2, ["Naufragio"]), (1, ["Sbarco"])]),
+        (None, 1, [(9, ["Prologo"])])]
+
+
+def test_per_sessioni_non_mescola_numeri_uguali(storia):
+    assert [(g["episodio_numero"], g["sessione"]) for g in cronaca.per_sessioni(db.get_all_eventi())] == [
+        (2, 1), (1, 2), (1, 1), (None, 9)]
+
+
+def test_un_episodio_vuoto_si_vede_e_quello_senza_no(database):
+    db.add_episodio(1)
+    assert [g["numero"] for g in cronaca.per_episodi([], db.get_all_episodi())] == [1]
+
+
+def test_le_due_viste_e_la_scelta_resta(client, storia):
+    assert "Episodio 2" in leggi(client.get("/eventi"))
+    assert 'aria-current="page">Per episodi' in leggi(client.get("/eventi"))
+    assert 'aria-current="page">Per sessioni' in leggi(client.get("/eventi?vista=sessioni"))
+    assert 'aria-current="page">Per sessioni' in leggi(client.get("/eventi"))
+    assert client.get("/eventi?vista=altro").status_code == 200
+
+
+def test_episodi_nuovo_modifica_elimina(client, storia):
+    uno, due = storia
+    client.post("/episodi/nuovo", data={"numero": "3", "titolo": " Il faro "})
+    assert [(e["numero"], e["titolo"]) for e in db.get_all_episodi()][0] == (3, "Il faro")
+    assert "già un episodio 2" in leggi(client.post(f"/episodi/{uno}/modifica", data={"numero": "2", "titolo": "x"},
+                                                     follow_redirects=True))
+    client.post(f"/episodi/{uno}/modifica", data={"numero": "1", "titolo": "La baia perduta"})
+    assert db.get_all_episodi()[-1]["titolo"] == "La baia perduta"
+    client.post(f"/episodi/{due}/elimina")
+    eventi = {e["riassunto"]: e["episodio_numero"] for e in db.get_all_eventi()}
+    assert eventi["Custode"] is None and eventi["Sbarco"] == 1 and len(eventi) == 5     # gli eventi restano
+
+
+@pytest.mark.parametrize("numero", ["", "0", "-2", "abc", "10000"])
+def test_numeri_sbagliati(client, storia, numero):
+    prima = (db.get_all_episodi(), db.get_all_eventi())
+    client.post("/episodi/nuovo", data={"numero": numero})
+    client.post("/eventi/nuovo", data={"sessione": numero, "riassunto": "No"})
+    client.post("/eventi/sposta", data={"da_sessione": "9", "sessione": numero})
+    assert (db.get_all_episodi(), db.get_all_eventi()) == prima
+
+
+def test_sposta_una_sessione_intera(client, storia):
+    uno, due = storia
+    client.post("/eventi/sposta", data={"da_episodio": "", "da_sessione": "9", "episodio_id": due, "sessione": "2"})
+    client.post("/eventi/sposta", data={"da_episodio": due, "da_sessione": "1", "episodio_id": due, "sessione": "4"})
+    dove = {e["riassunto"]: (e["episodio_numero"], e["sessione"]) for e in db.get_all_eventi()}
+    assert dove == {"Prologo": (2, 2), "Portone": (2, 4), "Custode": (2, 4), "Sbarco": (1, 1), "Naufragio": (1, 2)}
+
+
+def test_un_episodio_inesistente_non_rompe_nulla(client, storia):
+    client.post("/eventi/nuovo", data={"sessione": "1", "riassunto": "Fantasma", "episodio_id": "999"})
+    client.post("/eventi/sposta", data={"da_sessione": "9", "sessione": "9", "episodio_id": "999"})
+    assert {e["riassunto"]: e["episodio_id"] for e in db.get_all_eventi()}["Prologo"] is None
+    assert client.post("/episodi/999/elimina").status_code == 302
+    assert client.get("/eventi/999/modifica").status_code == 302
+
+
+def test_modulo_propone_l_ultima_sessione_e_modifica(client, storia):
+    uno, due = storia
+    pagina = leggi(client.get("/eventi/nuovo"))
+    assert re.search(rf'<option value="{due}" selected', pagina) and 'name="sessione" min="1" max="9999" required value="1"' in pagina
+    evento = next(e for e in db.get_all_eventi() if e["riassunto"] == "Sbarco")
+    assert "Sbarco" in leggi(client.get(f"/eventi/{evento['id']}/modifica"))
+    client.post(f"/eventi/{evento['id']}/modifica",
+                data={"sessione": "3", "riassunto": "Sbarco all'alba", "episodio_id": due, "conseguenze_attive": ""})
+    dopo = next(e for e in db.get_all_eventi() if e["id"] == evento["id"])
+    assert (dopo["riassunto"], dopo["episodio_id"], dopo["sessione"], dopo["conseguenze_attive"]) == ("Sbarco all'alba", due, 3, None)
+
+
+def test_sommario(client, storia, monkeypatch):
+    pagina = leggi(client.get("/"))
+    assert "Episodio 2" in pagina and "La cattedrale" in pagina and "01" in pagina
+    monkeypatch.setattr(registro, "modalita_giocatrice_attiva", True)
+    assert client.get("/eventi").status_code == 200
+
+
+def test_senza_episodi_resta_come_prima(client):
+    db.add_evento(3, "Il Custode")
+    assert "Episodio" not in leggi(client.get("/")).split("<main")[1]
+    assert 'aria-current="page">Per sessioni' in leggi(client.get("/eventi"))
+
+
+def test_resta_aperto_l_episodio_su_cui_si_lavora(client, storia):
+    uno, due = storia
+    risposta = client.post("/eventi/nuovo", data={"sessione": "2", "riassunto": "Relitto", "episodio_id": uno})
+    pagina = leggi(client.get(risposta.headers["Location"]))
+    assert re.search(rf'id="episodio-{uno}" open', pagina) and not re.search(rf'id="episodio-{due}" open', pagina)
+    assert re.search(rf'id="episodio-{due}" open', leggi(client.get("/eventi")))

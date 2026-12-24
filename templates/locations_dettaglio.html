@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_dossier.html" import laterale, cella, testo %}
+{% from "_dossier.html" import laterale, cella, quando, testo %}
 {% block title %}{{ location.nome }} — Il Registro{% endblock %}
 {% block main_class %}main--dossier{% endblock %}
 {% block content %}
@@ -57,10 +57,10 @@
 {% if location.eventi_qui %}
 <section class="detail-section">
     <h2 class="detail-section__label">Eventi avvenuti qui</h2>
-    <div class="timeline">
+    <div class="timeline timeline--larga">
         {% for e in location.eventi_qui %}
         <div class="timeline-item">
-            <div class="timeline-item__session">Sessione {{ e.sessione }}</div>
+            <div class="timeline-item__session">{{ quando(e) }}</div>
             <div class="timeline-item__body"><p>{{ e.riassunto }}</p></div>
         </div>
         {% endfor %}

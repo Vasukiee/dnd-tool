@@ -76,6 +76,12 @@ CREATE TABLE IF NOT EXISTS quest_npc (
 );
 
 -- EVENTI (log di sessione, append-only)
+CREATE TABLE IF NOT EXISTS episodi (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    numero INTEGER NOT NULL UNIQUE,
+    titolo TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS eventi (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sessione INTEGER NOT NULL,
@@ -83,6 +89,7 @@ CREATE TABLE IF NOT EXISTS eventi (
     conseguenze_attive TEXT,
     location_id INTEGER,
     data_inserimento TEXT DEFAULT (datetime('now')),
+    episodio_id INTEGER REFERENCES episodi(id) ON DELETE SET NULL,
     FOREIGN KEY (location_id) REFERENCES locations(id)
 );
 

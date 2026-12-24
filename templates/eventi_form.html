@@ -1,26 +1,37 @@
 {% extends "base.html" %}
-{% block title %}Registra evento — Il Registro{% endblock %}
+{% block title %}{{ 'Registra' if nuovo else 'Modifica' }} evento — Il Registro{% endblock %}
 {% block content %}
 
 <div class="page-header">
-    <p class="page-eyebrow">Nuova voce di cronaca</p>
-    <h1 class="page-title">Registra evento</h1>
+    <p class="page-eyebrow">{{ 'Nuova voce di cronaca' if nuovo else 'Voce di cronaca' }}</p>
+    <h1 class="page-title">{{ 'Registra' if nuovo else 'Modifica' }} evento</h1>
 </div>
 
 <form method="POST" class="form-grid">
-    <div class="form-field">
-        <label for="sessione">Numero sessione</label>
-        <input type="number" id="sessione" name="sessione" required>
+    <div class="form-due">
+        <div class="form-field">
+            <label for="episodio_id">Episodio</label>
+            <select id="episodio_id" name="episodio_id">
+                <option value="">— nessuno —</option>
+                {% for ep in episodi %}
+                <option value="{{ ep.id }}" {% if ep.id == evento.episodio_id %}selected{% endif %}>Episodio {{ ep.numero }}{% if ep.titolo %}: {{ ep.titolo }}{% endif %}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="form-field">
+            <label for="sessione">Numero sessione</label>
+            <input type="number" id="sessione" name="sessione" min="1" max="9999" required value="{{ evento.sessione }}">
+        </div>
     </div>
 
     <div class="form-field">
         <label for="riassunto">Riassunto (1-3 frasi, fattuale)</label>
-        <textarea id="riassunto" name="riassunto" required></textarea>
+        <textarea id="riassunto" name="riassunto" required>{{ evento.riassunto }}</textarea>
     </div>
 
     <div class="form-field">
         <label for="conseguenze_attive">Conseguenze ancora attive (opzionale)</label>
-        <textarea id="conseguenze_attive" name="conseguenze_attive"></textarea>
+        <textarea id="conseguenze_attive" name="conseguenze_attive">{{ evento.conseguenze_attive }}</textarea>
     </div>
 
     <div class="form-field">
@@ -28,13 +39,13 @@
         <select id="location_id" name="location_id">
             <option value="">— nessuna —</option>
             {% for l in locations %}
-            <option value="{{ l.id }}">{{ l.nome }}</option>
+            <option value="{{ l.id }}" {% if l.id == evento.location_id %}selected{% endif %}>{{ l.nome }}</option>
             {% endfor %}
         </select>
     </div>
 
     <div class="actions-row">
-        <button type="submit" class="btn">Registra</button>
+        <button type="submit" class="btn">{{ 'Registra' if nuovo else 'Salva' }}</button>
         <a class="btn btn--ghost" href="{{ url_for('lista_eventi') }}">Annulla</a>
     </div>
 </form>

@@ -24,7 +24,7 @@ Gira interamente sul tuo computer, senza connessioni esterne.
    ```
    e poi avvia tutto con `.venv/bin/python` al posto di `python3`.
 
-3. Inizializza il database (crea il file `campagna.db` con tutte le tabelle):
+3. Inizializza il database (crea `dati/campagna.db` con tutte le tabelle):
    ```
    python3 db.py
    ```
@@ -45,9 +45,9 @@ python3 app.py
 Apri il browser su **http://127.0.0.1:5000**. Lascia il terminale aperto
 finché usi la dashboard; per chiuderla, `Ctrl+C`.
 
-Il file `campagna.db` viene creato nella stessa cartella di `app.py` e
-contiene tutti i dati: fanne un backup periodico prima delle sessioni
-importanti.
+Tutti i dati stanno in `dati/campagna.db`. La cartella `dati/` non finisce mai
+su GitHub e gli aggiornamenti non la toccano. Un `campagna.db` di prima, accanto
+ad `app.py`, viene spostato lì da solo al primo avvio.
 
 ## Struttura della cartella
 
@@ -62,7 +62,8 @@ campaign_tool/
 │
 ├── aggiorna_sessione.py ← alternativa da terminale: aggiorna dati post-sessione
 │
-└── copioni/             ← script delle sessioni in markdown
+├── dati/                ← database e copie di sicurezza (solo sul tuo computer)
+└── copioni/             ← script delle sessioni in markdown (solo sul tuo computer)
 ```
 
 ## Usare la dashboard
@@ -159,8 +160,13 @@ python3 aggiorna_sessione.py
 
 ## Note
 
-- **Backup**: il database è il file `campagna.db`. Copialo prima di ogni
-  sessione per avere un punto di ripristino.
+- **Backup**: il primo avvio di ogni giorno lascia una copia in `dati/copie/`; restano
+  le ultime dieci. Per tornare indietro, ad app chiusa, copiane una al posto di
+  `dati/campagna.db`. Ogni tanto conservane una anche fuori da questo computer.
+- **Cronaca**: ogni evento sta in un episodio (facoltativo) e in una sessione. Si
+  legge *Per episodi* o *Per sessioni*. Il conto delle sessioni può continuare o
+  ripartire da 1 a ogni episodio. *Sposta sessione* cambia episodio o numero a tutti
+  gli eventi di una sessione; eliminare un episodio non elimina i suoi eventi.
 - **Modalità giocatrice**: la dashboard ha un toggle che nasconde NPC, location
   e quest non ancora sbloccate — utile se la giocatrice può vedere lo schermo.
   Imposta la password master con `python3 imposta_password.py`.
@@ -192,4 +198,4 @@ pytest
 ```
 
 I test usano un database temporaneo. Per avviare l'app su un file diverso da
-`campagna.db`, imposta la variabile d'ambiente `CAMPAGNA_DB` con il suo percorso.
+`dati/campagna.db`, imposta la variabile d'ambiente `CAMPAGNA_DB` con il suo percorso.

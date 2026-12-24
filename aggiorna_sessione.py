@@ -43,6 +43,7 @@ def menu_principale():
 
 
 def azione_evento():
+    episodio = chiedi("Numero episodio (opzionale)")
     sessione = chiedi("Numero sessione")
     riassunto = chiedi("Riassunto dell'evento (1-3 frasi, fattuale)")
     conseguenze = chiedi("Conseguenze ancora attive da questo evento (opzionale)")
@@ -53,7 +54,12 @@ def azione_evento():
         location_id = loc["id"] if loc else None
         if not location_id:
             print(f"  (location '{location_nome}' non trovata, evento salvato senza location)")
-    db.add_evento(sessione=int(sessione), riassunto=riassunto, conseguenze_attive=conseguenze, location_id=location_id)
+    episodio_id = None
+    if episodio:
+        esistenti = {e["numero"]: e["id"] for e in db.get_all_episodi()}
+        episodio_id = esistenti.get(int(episodio)) or db.add_episodio(int(episodio))
+    db.add_evento(sessione=int(sessione), riassunto=riassunto, conseguenze_attive=conseguenze, location_id=location_id,
+                  episodio_id=episodio_id)
     print("Evento registrato.")
 
 

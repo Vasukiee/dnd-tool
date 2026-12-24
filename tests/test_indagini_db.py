@@ -1,5 +1,4 @@
 import os
-import shutil
 import sqlite3
 
 import pytest
@@ -26,14 +25,18 @@ def contenuto(percorso):
 
 def test_lo_schema_si_aggiunge_senza_toccare_i_dati(tmp_path, monkeypatch):
     copia = tmp_path / "campagna.db"
-    shutil.copy(os.path.join(RADICE, "campagna.db"), copia)
+    conn = sqlite3.connect(copia)
+    with open(os.path.join(RADICE, "tests", "schemi", "0_originale.sql"), encoding="utf-8") as f:
+        conn.executescript(f.read())
+    conn.close()
     prima = contenuto(copia)
     assert prima["fazioni"], "la copia deve contenere dati veri"
     monkeypatch.setattr(db, "DB_PATH", str(copia))
     db.applica_schema()
     db.applica_schema()
     dopo = contenuto(copia)
-    assert {t: dopo[t] for t in prima} == prima
+    # le colonne aggiunte stanno in fondo: ciò che c'era prima resta identico
+    assert {t: [r[:len(v[0])] for r in dopo[t]] for t, v in prima.items() if v} == {t: v for t, v in prima.items() if v}
     assert "indagini" in dopo
 
 

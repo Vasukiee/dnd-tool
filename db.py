@@ -1,9 +1,60 @@
+import datetime
 import os
 import sqlite3
 
+CARTELLA = os.path.dirname(os.path.abspath(__file__))
+SCHEMA_PATH = os.path.join(CARTELLA, "schema.sql")
+COPIE_DA_TENERE = 10
+
+
+def trasloca(vecchio, nuovo):
+    """Il database stava accanto ad app.py, dove un aggiornamento con git poteva
+    toccarlo: si sposta una volta sola in dati/, che git ignora."""
+    os.makedirs(os.path.dirname(nuovo), exist_ok=True)
+    if not os.path.exists(vecchio):
+        return
+    if os.path.exists(nuovo):
+        print(f"Nota: {vecchio} non viene usato, i dati stanno in {nuovo}")
+        return
+    try:
+        # Aprirlo chiude in ordine una scrittura rimasta a metà: il suo file
+        # -journal non lo seguirebbe
+        conn = sqlite3.connect(vecchio)
+        conn.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+        conn.close()
+        os.replace(vecchio, nuovo)
+    except (OSError, sqlite3.Error) as errore:
+        raise SystemExit(f"Non riesco a spostare {vecchio} in {nuovo}: {errore}\n"
+                         "Chiudi le altre finestre dell'app e riprova. I dati sono ancora al loro posto.")
+
+
 # CAMPAGNA_DB permette a test e prove di usare un altro file
-DB_PATH = os.environ.get("CAMPAGNA_DB") or os.path.join(os.path.dirname(__file__), "campagna.db")
-SCHEMA_PATH = os.path.join(os.path.dirname(__file__), "schema.sql")
+DB_PATH = os.environ.get("CAMPAGNA_DB")
+if not DB_PATH:
+    DB_PATH = os.path.join(CARTELLA, "dati", "campagna.db")
+    trasloca(os.path.join(CARTELLA, "campagna.db"), DB_PATH)
+
+
+def copia_di_sicurezza(giorno=None):
+    """Una copia al giorno in copie/, accanto al database; restano le più recenti."""
+    if not os.path.exists(DB_PATH):
+        return
+    cartella = os.path.join(os.path.dirname(DB_PATH), "copie")
+    os.makedirs(cartella, exist_ok=True)
+    copia = os.path.join(cartella, f"campagna-{giorno or datetime.date.today().isoformat()}.db")
+    if os.path.exists(copia):
+        return
+    provvisoria = copia + ".tmp"
+    origine, destinazione = sqlite3.connect(DB_PATH), sqlite3.connect(provvisoria)
+    try:
+        origine.backup(destinazione)
+    finally:
+        destinazione.close()
+        origine.close()
+    os.replace(provvisoria, copia)
+    fatte = sorted(f for f in os.listdir(cartella) if f.startswith("campagna-") and f.endswith(".db"))
+    for vecchia in fatte[:-COPIE_DA_TENERE]:
+        os.remove(os.path.join(cartella, vecchia))
 
 
 class EliminazioneBloccata(Exception):
@@ -61,6 +112,7 @@ def _dictify(rows):
 # Colonne aggiunte dopo la prima uscita di una tabella: CREATE TABLE IF NOT
 # EXISTS non le aggiunge ai database che la tabella ce l'hanno già.
 _COLONNE_AGGIUNTE = [
+    ("eventi", "episodio_id", "INTEGER REFERENCES episodi(id) ON DELETE SET NULL"),
     ("nodi", "tentativi", "INTEGER NOT NULL DEFAULT 0"),
     ("nodi", "fallimento_id", "INTEGER REFERENCES nodi(id) ON DELETE SET NULL"),
     ("oggetti_scena", "nome", "TEXT NOT NULL DEFAULT ''"),
@@ -166,14 +218,79 @@ def get_npc_per_quest(quest_id):
     return _dictify(rows)
 
 
-def get_eventi_recenti(n=5):
+# Dal più recente: prima l'episodio, poi la sessione. Chi non ha episodio va in fondo.
+_EVENTI = """SELECT eventi.*, locations.nome AS location_nome,
+                    episodi.numero AS episodio_numero, episodi.titolo AS episodio_titolo
+             FROM eventi
+                      LEFT JOIN locations ON eventi.location_id = locations.id
+                      LEFT JOIN episodi ON eventi.episodio_id = episodi.id"""
+_ORDINE_EVENTI = "ORDER BY episodi.numero IS NULL, episodi.numero DESC, eventi.sessione DESC, eventi.id DESC"
+
+
+def _leggi(query, parametri=()):
     conn = get_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM eventi ORDER BY sessione DESC, id DESC LIMIT ?", (n,))
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    return _dictify(rows)
+    try:
+        return _dictify(conn.execute(query, parametri).fetchall())
+    finally:
+        conn.close()
+
+
+def _scrivi(query, parametri=()):
+    """Esegue e salva; restituisce il cursore, per lastrowid e rowcount."""
+    conn = get_connection()
+    try:
+        with conn:
+            return conn.execute(query, parametri)
+    finally:
+        conn.close()
+
+
+def get_eventi_recenti(n=5):
+    return _leggi(f"{_EVENTI} {_ORDINE_EVENTI} LIMIT ?", (n,))
+
+
+def get_evento(evento_id):
+    return next(iter(_leggi(f"{_EVENTI} WHERE eventi.id = ?", (evento_id,))), None)
+
+
+def aggiorna_evento(evento_id, sessione, riassunto, conseguenze_attive=None, location_id=None, episodio_id=None):
+    _scrivi("""UPDATE eventi SET sessione = ?, riassunto = ?, conseguenze_attive = ?, location_id = ?, episodio_id = ?
+               WHERE id = ?""", (sessione, riassunto, conseguenze_attive, location_id, episodio_id, evento_id))
+
+
+def sposta_sessione(da_episodio, da_sessione, episodio_id, sessione):
+    """Sposta tutti gli eventi di una sessione; restituisce quanti."""
+    return _scrivi("UPDATE eventi SET episodio_id = ?, sessione = ? WHERE episodio_id IS ? AND sessione = ?",
+                   (episodio_id, sessione, da_episodio, da_sessione)).rowcount
+
+
+# --- EPISODI ---
+
+class NumeroOccupato(Exception):
+    """Esiste già un episodio con quel numero."""
+
+
+def get_all_episodi():
+    return _leggi("SELECT * FROM episodi ORDER BY numero DESC")
+
+
+def add_episodio(numero, titolo=""):
+    try:
+        return _scrivi("INSERT INTO episodi (numero, titolo) VALUES (?, ?)", (numero, titolo)).lastrowid
+    except sqlite3.IntegrityError as errore:
+        raise NumeroOccupato(numero) from errore
+
+
+def aggiorna_episodio(episodio_id, numero, titolo):
+    try:
+        _scrivi("UPDATE episodi SET numero = ?, titolo = ? WHERE id = ?", (numero, titolo, episodio_id))
+    except sqlite3.IntegrityError as errore:
+        raise NumeroOccupato(numero) from errore
+
+
+def elimina_episodio(episodio_id):
+    """I suoi eventi restano in cronaca, senza episodio."""
+    _scrivi("DELETE FROM episodi WHERE id = ?", (episodio_id,))
 
 
 def get_all_pg():
@@ -628,7 +745,7 @@ def get_location_full(location_id):
     cur.execute("SELECT id, nome, stato FROM quest WHERE location_id = ?", (location_id,))
     location["quest_collegate"] = _dictify(cur.fetchall())
     cur.execute(
-        "SELECT id, sessione, riassunto FROM eventi WHERE location_id = ? ORDER BY sessione DESC",
+        f"{_EVENTI} WHERE eventi.location_id = ? {_ORDINE_EVENTI}",
         (location_id,)
     )
     location["eventi_qui"] = _dictify(cur.fetchall())
@@ -638,17 +755,7 @@ def get_location_full(location_id):
 
 
 def get_all_eventi():
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute(
-        """SELECT eventi.*, locations.nome as location_nome
-           FROM eventi LEFT JOIN locations ON eventi.location_id = locations.id
-           ORDER BY eventi.sessione DESC, eventi.id DESC"""
-    )
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    return _dictify(rows)
+    return _leggi(f"{_EVENTI} {_ORDINE_EVENTI}")
 
 
 def get_all_fatti():
@@ -713,7 +820,6 @@ def get_stats_riepilogo(solo_visibili=False):
         "quest_attive": scalare("SELECT COUNT(*) FROM quest WHERE stato = 'attiva'" + visibili),
         "fazioni_totali": scalare("SELECT COUNT(*) FROM fazioni WHERE attiva = 1"),
         "locations_totali": scalare("SELECT COUNT(*) FROM locations WHERE 1" + visibili),
-        "sessioni_giocate": scalare("SELECT COALESCE(MAX(sessione), 0) FROM eventi"),
         "eventi_totali": scalare("SELECT COUNT(*) FROM eventi"),
         "fatti_totali": scalare("SELECT COUNT(*) FROM fatti_accertati"),
         "pg_totali": scalare("SELECT COUNT(*) FROM pg_stato"),
@@ -846,19 +952,9 @@ def unlink_npc_quest(quest_id, npc_id):
     conn.close()
 
 
-def add_evento(sessione, riassunto, conseguenze_attive=None, location_id=None):
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute(
-        """INSERT INTO eventi (sessione, riassunto, conseguenze_attive, location_id)
-           VALUES (?, ?, ?, ?)""",
-        (sessione, riassunto, conseguenze_attive, location_id)
-    )
-    conn.commit()
-    cur.close()
-    conn.close()
-
-
+def add_evento(sessione, riassunto, conseguenze_attive=None, location_id=None, episodio_id=None):
+    _scrivi("""INSERT INTO eventi (sessione, riassunto, conseguenze_attive, location_id, episodio_id)
+               VALUES (?, ?, ?, ?, ?)""", (sessione, riassunto, conseguenze_attive, location_id, episodio_id))
 
 
 def add_fatto_accertato(descrizione, sessione=None, rilevanza='media', note=None):
