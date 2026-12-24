@@ -493,9 +493,23 @@ def nuovo_copione():
 def copioni_modifica(numero_sessione):
     if request.method == "POST":
         if request.is_json:
-            testo = request.get_json(force=True).get("contenuto", "")
+            dati = request.get_json(force=True)
+            testo = dati.get("contenuto", "")
+            if dati.get("impronta"):
+                attuale = copioni.get_testo_sessione(numero_sessione)
+                impronta = copioni.impronta(attuale)
+                if testo == attuale:
+                    return {"ok": True, "impronta": impronta}
+                if impronta != dati["impronta"]:
+                    # Il 409 da solo non basta: lo usa già sessione_locale.py
+                    # per dire che dal PC il copione non si modifica
+                    return jsonify({"ok": False, "conflitto": True, "impronta": impronta, "contenuto": attuale,
+                                    "errore": "Il copione è stato cambiato altrove."}), 409
             copioni.salva_testo_sessione(numero_sessione, testo)
-            return {"ok": True}
+            if db.get_storage_mode() != "db":
+                # Su disco cambia: i ritorni a capo, i copioni divisi in più file
+                testo = copioni.get_testo_sessione(numero_sessione)
+            return {"ok": True, "impronta": copioni.impronta(testo)}
         testo = request.form.get("contenuto", "")
         copioni.salva_testo_sessione(numero_sessione, testo)
         flash("Copione salvato.")
@@ -525,16 +539,20 @@ def copioni_modifica(numero_sessione):
             "scene": scene
         })
 
-    return render_template(
+    risposta = make_response(render_template(
         "copioni_modifica.html",
         active="copioni",
         numero_sessione=numero_sessione,
         nome_file=nome_file_label,
         titolo=titolo,
         contenuto=testo,
+        impronta=copioni.impronta(testo),
         tracce=tracce,
         indagini_con_nodi=indagini_con_nodi
-    )
+    ))
+    # Senza, col tasto Indietro il browser ripropone il testo di prima del salvataggio
+    risposta.headers["Cache-Control"] = "no-store"
+    return risposta
 
 
 @app.route("/copioni/<int:numero_sessione>/toggle-completata", methods=["POST"])

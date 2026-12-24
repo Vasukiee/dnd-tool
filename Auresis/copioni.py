@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -137,6 +138,12 @@ def get_testo_sessione(numero_sessione):
         with open(path, "r", encoding="utf-8") as f:
             testo_completo.append(f.read())
     return "\n\n---\n\n".join(testo_completo)
+
+
+def impronta(testo):
+    """Riconosce una versione del copione: l'editor la rimanda quando salva,
+    così si vede se nel frattempo il testo è cambiato altrove."""
+    return hashlib.sha256(testo.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 _RE_IMG = re.compile(r'!\[([^\]|]*)((?:\|[^\]|]+)*)\]\(([^)]+)\)')

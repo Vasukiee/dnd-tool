@@ -80,6 +80,7 @@ La sidebar a sinistra ti porta tra:
 Qualche comodità mentre lavori:
 - **Ctrl+K** apre la ricerca rapida da qualunque pagina.
 - **Ctrl+S** salva la scheda che stai modificando; se provi a uscire con modifiche non salvate, il browser ti avvisa.
+- **L'editor dei copioni** tiene anche una bozza nel browser: se esci senza salvare, alla riapertura la puoi recuperare (le immagini appena incollate vanno rimesse). Se il copione è cambiato altrove mentre lo scrivevi, *Salva* non copre niente: ti fa vedere la versione nuova e scegli tu se sovrascriverla.
 - Cambiare il nome di una scheda la rinomina (collegamenti compresi); se il nome è già usato da un'altra voce, il Registro te lo dice invece di sovrascriverla.
 - **Backup** (in fondo alla barra laterale) scarica tutta la campagna in un file JSON. Fallo prima di ogni sessione importante.
 
@@ -127,7 +128,7 @@ Tutte facoltative; vanno nel file `Auresis/.env` o nelle impostazioni dell'hosti
 | `SQLITE_PATH` | Percorso alternativo per il file SQLite (di default `Auresis/campagna.db`). |
 | `SESSION_COOKIE_SECURE` | `1` per inviare il cookie solo su HTTPS (su Render è automatico). |
 | `SUPABASE_URL`, `SUPABASE_BUCKET` | Per elencare gli effetti sonori caricati su Supabase Storage. |
-| `REGISTRO_URL` | Indirizzo del sito online. Facoltativo: `sessione_locale.py` lo visita ogni 5 minuti perché non si addormenti mentre giocate. |
+| `REGISTRO_URL` | Indirizzo del sito online. Serve a `sessione_locale.py`, che lo visita ogni 5 minuti perché non si addormenti mentre giocate e lo usa per i collegamenti «Apri online». Se manca, all'avvio te lo ricorda. |
 | `FLASK_DEBUG` | `1` per il debugger di Flask. Solo in locale. |
 | `DEBUG_TIMING` | `1` per stampare nel log, per ogni richiesta, tempo totale, CPU, numero di query e tempo passato sul database. |
 
@@ -143,7 +144,7 @@ I test girano su un database SQLite temporaneo: non toccano `campagna.db` né il
 
 ## Condurre la sessione dal PC, senza ritardi
 
-Il sito online ha un ritardo inevitabile tra il click nel copione e ciò che appare sullo schermo. Se la giocatrice segue la partita in streaming, puoi condurre dal tuo PC e lasciare online solo la sua lavagna. Nella cartella `Auresis/`, con `DATABASE_URL` del database online (e `SUPABASE_URL`, per la soundboard) nel `.env`:
+Il sito online ha un ritardo inevitabile tra il click nel copione e ciò che appare sullo schermo. Se la giocatrice segue la partita in streaming, puoi condurre dal tuo PC e lasciare online solo la sua lavagna. Nella cartella `Auresis/`, con `DATABASE_URL` del database online (più `SUPABASE_URL`, per la soundboard, e `REGISTRO_URL`, perché il sito non si addormenti) nel `.env`:
 
 ```bash
 python3 sessione_locale.py
@@ -154,6 +155,7 @@ Copia la campagna sul PC (copioni, immagini, musica caricata, effetti della soun
 - **Gli indizi che sblocchi** arrivano da soli sul sito online, dove la giocatrice apre la sua lavagna e la riordina quando vuole, anche a PC spento. Le sue modifiche si vedono nel tuo stream, e le tue sulla sua lavagna.
 - **Se cade la rete** continui a giocare: indizi e scene partono da soli quando torna. Solo la lavagna non si può spostare dal PC finché manca il collegamento, e le pagine è meglio averle già aperte. L'avviso in basso a destra, che nella vista giocatrice non compare, dice se la lavagna online è aggiornata.
 - **A fine sessione** premi `Ctrl+C` nel terminale e aspetta "Tutto online": partono anche orologio, alba, spunti e liste. Se il programma si chiude di colpo non perdi niente: parte tutto al prossimo avvio.
+- **Se la copia nuova non riesce** (rete, disco pieno, un errore) il programma dice perché e parte da quella che c'è già sul PC, anche se è di una versione precedente dell'app. La sostituisce solo quando ciò che contiene è arrivato online o è stato messo da parte in un file `non-inviata-….db`.
 - **Copioni e schede** in questa modalità si leggono soltanto: si modificano sul sito online, e valgono dalla copia successiva.
 - **Appena parte tocca già il sito online:** nelle partite attive con almeno un indizio sbloccato apre il sipario, e se serve torna a una scena che lei ha già visto, perché possa usare la lavagna. Vale anche per una prova.
 - Sipario chiuso e scene "solo GIF" non arrivano online, perché le nasconderebbero la lavagna. Una scena preparata a sipario chiuso arriva quando lo apri.
@@ -177,7 +179,7 @@ Il ping keep-alive (`heartbeat.js`) gira solo sulla pagina del copione: live vie
 
 ### Limiti del piano gratuito, e cosa aspettarsi
 
-- **Render** spegne il servizio dopo 15 minuti senza visite; la prima pagina dopo lo spegnimento impiega circa un minuto. Durante una sessione non succede (live view e player view interrogano il server di continuo): basta aprire il sito un minuto prima di giocare.
+- **Render** spegne il servizio dopo 15 minuti senza visite; la prima pagina dopo lo spegnimento impiega circa un minuto. Se conduci dal sito, durante la sessione non succede (live view e player view interrogano il server di continuo). Se conduci dal PC quelle pagine parlano con il PC: il sito resta sveglio solo con `REGISTRO_URL` nel `.env`. Fuori sessione si addormenta comunque: apri il sito un minuto prima che le serva.
 - **Supabase** mette in pausa il progetto dopo una settimana senza attività sul database, e da lì l'app non funziona finché non lo riattivi dalla dashboard di Supabase. Per evitarlo c'è `.github/workflows/keepalive.yml`, che visita `/salute` una volta al giorno: si attiva impostando nel repository la variabile `REGISTRO_URL` con l'indirizzo del sito.
 - **La distanza tra server e database** è ciò che decide la velocità: ogni query è un viaggio di rete, e una pagina ne fa da 1 a 13. Crea il servizio Render nella regione più vicina a quella del progetto Supabase (per un progetto in Irlanda, Francoforte). Per misurarla apri `/salute`: `db_ms` è il tempo di una query minima. Sotto i 30 ms va tutto bene; sopra i 100 ms le azioni della live view superano il secondo.
 
