@@ -1104,6 +1104,8 @@
         e.preventDefault();
         const chiudiPalette = a.closest('#commandPalette') && document.querySelector('#commandPalette [data-command-close]');
         if (chiudiPalette) chiudiPalette.click();
+        const chiudiMenu = document.querySelector('.sidebar-backdrop.is-visible'); // menu aperto sul telefono
+        if (chiudiMenu) chiudiMenu.click();
         window.open(a.href, '_blank', 'noopener');
     }, true));
 
