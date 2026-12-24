@@ -41,7 +41,7 @@
     let zTop = 10;
 
     let trascinamento = null;       // {id, carta, pointerId, dx, dy, mosso}
-    let collegamento = null;        // {da, pointerId, linea}
+    let collegamento = null;        // {da, pointerId, spillo, x0, y0, mosso}
     const coda = [];                // operazioni in attesa di invio
     let opInVolo = false;
     let pollTimer = null;
@@ -168,15 +168,12 @@
             img.loading = "lazy";
             img.addEventListener("load", () => disegnaFili());
             corpo.appendChild(img);
-        } else {
-            const num = document.createElement("p");
-            num.className = "lavagna-carta__num";
-            num.textContent = `#${n.numero_nodo}`;
-            corpo.appendChild(num);
         }
+        // Niente numero del nodo, neanche come ripiego del titolo: i salti
+        // (#11, #13…) direbbero quanti indizi mancano
         const titolo = document.createElement("p");
         titolo.className = "lavagna-carta__titolo";
-        titolo.textContent = n.titolo || "";
+        titolo.textContent = n.titolo || "Senza titolo";
         corpo.appendChild(titolo);
         if (!conFoto && n.descrizione) {
             const desc = document.createElement("p");
@@ -270,48 +267,81 @@
         return `M ${p1[0]} ${p1[1]} Q ${mx} ${my} ${p2[0]} ${p2[1]}`;
     }
 
+    const fili = new Map();         // chiaveFilo → {g, tratti, presa}
     let filiDaAnimare = new Set();
+    let prossimoDisegno = 0;
 
+    function creaTratto(classe) {
+        const tratto = document.createElementNS(SVG_NS, "path");
+        tratto.setAttribute("class", classe);
+        return tratto;
+    }
+
+    // Il filo si vede sopra le carte, ma il tratto che si clicca per tagliarlo
+    // sta in un altro SVG sotto le carte: così spilli e carte restano liberi.
+    function creaFilo(a, b) {
+        const g = document.createElementNS(SVG_NS, "g");
+        g.classList.add("lavagna-filo");
+        const ombra = creaTratto("lavagna-filo__ombra");
+        const linea = creaTratto("lavagna-filo__linea");
+        [ombra, linea].forEach(t => t.setAttribute("pathLength", "1"));
+        g.append(ombra, linea);
+
+        const presa = creaTratto("lavagna-filo__presa");
+        const titolo = document.createElementNS(SVG_NS, "title");
+        titolo.textContent = "Clicca per tagliare il filo";
+        presa.appendChild(titolo);
+        presa.addEventListener("click", () => { if (fase === "aperta") tagliaFilo(a, b); });
+        presa.addEventListener("pointerenter", () => g.classList.add("is-sopra"));
+        presa.addEventListener("pointerleave", () => g.classList.remove("is-sopra"));
+
+        el.fili.insertBefore(g, el.filoTemporaneo);
+        el.prese.appendChild(presa);
+        return { g, tratti: [ombra, linea, presa], presa };
+    }
+
+    function rimuoviFilo(chiave) {
+        const filo = fili.get(chiave);
+        filo.g.remove();
+        filo.presa.remove();
+        fili.delete(chiave);
+    }
+
+    // Transizione e non @keyframes: le animazioni CSS sono spente di default
+    // nel sito (html.motion-disabled).
+    function tendiFilo(g) {
+        g.classList.add("is-nuovo");
+        void g.getBoundingClientRect(); // la transizione parte dal filo ancora da tendere
+        g.classList.add("is-teso");
+        g.addEventListener("transitionend", e => {
+            if (e.propertyName === "stroke-dashoffset") g.classList.remove("is-nuovo", "is-teso");
+        });
+    }
+
+    // I fili restano gli stessi elementi e cambia solo il tracciato: ridisegnare
+    // a ogni fotogramma non interrompe né il filo che si tende né un clic.
     function disegnaFili() {
+        cancelAnimationFrame(prossimoDisegno);
         if (fase === "chiusa") return;
-        const svg = el.fili;
-        svg.querySelectorAll(".lavagna-filo").forEach(x => x.remove());
+        // Prima tutte le misure, poi le scritture: un solo ricalcolo della pagina
+        const tracciati = new Map();
         stato.fili.forEach(([a, b]) => {
-            if (!carte.has(a) || !carte.has(b)) return;
             const p1 = centroSpillo(a), p2 = centroSpillo(b);
-            if (!p1 || !p2) return;
-            const d = tracciato(p1, p2);
-            const chiave = chiaveFilo(a, b);
+            if (p1 && p2) tracciati.set(chiaveFilo(a, b), { a, b, d: tracciato(p1, p2) });
+        });
+        // Finché una carta scivola, ruota o si appunta, i fili la seguono
+        const inMoto = el.carte.getAnimations({ subtree: true }).some(x => x.playState === "running");
 
-            const g = document.createElementNS(SVG_NS, "g");
-            g.classList.add("lavagna-filo");
-            if (filiDaAnimare.has(chiave)) g.classList.add("is-nuovo");
-
-            const ombra = document.createElementNS(SVG_NS, "path");
-            ombra.setAttribute("d", d);
-            ombra.setAttribute("class", "lavagna-filo__ombra");
-            ombra.setAttribute("pathLength", "1");
-            g.appendChild(ombra);
-
-            const filo = document.createElementNS(SVG_NS, "path");
-            filo.setAttribute("d", d);
-            filo.setAttribute("class", "lavagna-filo__linea");
-            filo.setAttribute("pathLength", "1");
-            g.appendChild(filo);
-
-            {
-                const presa = document.createElementNS(SVG_NS, "path");
-                presa.setAttribute("d", d);
-                presa.setAttribute("class", "lavagna-filo__presa");
-                const titolo = document.createElementNS(SVG_NS, "title");
-                titolo.textContent = "Clicca per tagliare il filo";
-                presa.appendChild(titolo);
-                presa.addEventListener("click", () => tagliaFilo(a, b));
-                g.appendChild(presa);
-            }
-            svg.insertBefore(g, el.filoTemporaneo);
+        [...fili.keys()].forEach(chiave => { if (!tracciati.has(chiave)) rimuoviFilo(chiave); });
+        tracciati.forEach(({ a, b, d }, chiave) => {
+            const nuovo = !fili.has(chiave);
+            if (nuovo) fili.set(chiave, creaFilo(a, b));
+            const filo = fili.get(chiave);
+            filo.tratti.forEach(t => t.setAttribute("d", d));
+            if (nuovo && fase === "aperta" && filiDaAnimare.has(chiave)) tendiFilo(filo.g);
         });
         filiDaAnimare = new Set();
+        if (inMoto) prossimoDisegno = requestAnimationFrame(disegnaFili);
     }
 
     // ------------------------------------------------------------------
@@ -329,7 +359,7 @@
             b.type = "button";
             b.className = "lavagna-vassoio__indizio";
             b.title = "Rimetti sulla lavagna";
-            b.textContent = n.titolo || `#${n.numero_nodo}`;
+            b.textContent = n.titolo || "Senza titolo";
             b.addEventListener("click", () => rimettiCarta(n.id));
             el.vassoioLista.appendChild(b);
         });
@@ -535,29 +565,33 @@
         t.carta.removeEventListener("pointercancel", fineTrascinamento);
         try { t.carta.releasePointerCapture(t.pointerId); } catch (_) { /* già rilasciato */ }
         t.carta.classList.remove("is-trascinata");
+        disegnaFili();
         if (t.mosso && t.pos) {
             const posizioni = fissaPosizioni();
             posizioni[String(t.id)] = stato.posizioni[String(t.id)] = arrotonda(t.pos);
             invia({ op: "sposta", posizioni });
         } else if (!t.mosso && e && e.type === "pointerup") {
-            const n = indizi.find(x => x.id === t.id);
-            if (n && cfg.onApriDettaglio) cfg.onApriDettaglio(n);
+            dettaglio(t.id);
         }
     }
 
-    // --- Collegamento: dallo spillo a un'altra carta ---
+    function dettaglio(id) {
+        const n = indizi.find(x => x.id === id);
+        if (n && cfg.onApriDettaglio) cfg.onApriDettaglio(n);
+    }
+
+    // --- Collegamento: dallo spillo a un'altra carta (o click → dettaglio) ---
     function iniziaCollegamento(e, id) {
         if (e.button !== 0 || fase !== "aperta" || trascinamento) return;
         e.stopPropagation();
         e.preventDefault();
         const spillo = e.currentTarget;
-        collegamento = { da: id, pointerId: e.pointerId, spillo };
+        collegamento = { da: id, pointerId: e.pointerId, spillo, x0: e.clientX, y0: e.clientY, mosso: false };
         spillo.setPointerCapture(e.pointerId);
         spillo.addEventListener("pointermove", muoviCollegamento);
         spillo.addEventListener("pointerup", fineCollegamento);
         spillo.addEventListener("pointercancel", fineCollegamento);
         el.telo.classList.add("is-collegamento");
-        muoviCollegamento(e);
     }
 
     function cartaSotto(x, y) {
@@ -569,6 +603,8 @@
     function muoviCollegamento(e) {
         const c = collegamento;
         if (!c || e.pointerId !== c.pointerId) return;
+        if (!c.mosso && Math.hypot(e.clientX - c.x0, e.clientY - c.y0) < SOGLIA_TRASCINAMENTO) return;
+        c.mosso = true;
         const p1 = centroSpillo(c.da);
         const base = el.telo.getBoundingClientRect();
         if (!p1) return;
@@ -591,6 +627,7 @@
         el.telo.classList.remove("is-collegamento");
         carte.forEach(carta => carta.classList.remove("is-bersaglio"));
         if (e && e.type === "pointerup") {
+            if (!c.mosso) { dettaglio(c.da); return; }
             const bersaglio = cartaSotto(e.clientX, e.clientY);
             if (bersaglio !== null) aggiungiFilo(c.da, bersaglio);
         }
@@ -641,7 +678,7 @@
             el.radice.hidden = true;
             carte.forEach(carta => carta.remove());
             carte.clear();
-            el.fili.querySelectorAll(".lavagna-filo").forEach(x => x.remove());
+            [...fili.keys()].forEach(rimuoviFilo);
         }, DURATA_CHIUSURA);
     }
 
@@ -697,6 +734,9 @@
         el.telo = document.getElementById("lavagnaTelo");
         el.carte = document.getElementById("lavagnaCarte");
         el.fili = document.getElementById("lavagnaFili");
+        el.prese = document.createElementNS(SVG_NS, "svg");
+        el.prese.setAttribute("class", "lavagna__prese");
+        el.telo.insertBefore(el.prese, el.carte);
         el.filoTemporaneo = document.getElementById("lavagnaFiloTemp");
         el.vuota = document.getElementById("lavagnaVuota");
         el.avviso = document.getElementById("lavagnaAvviso");
