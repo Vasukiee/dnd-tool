@@ -45,7 +45,7 @@
 
 <div class="editor-footer">
     <button type="button" class="btn" onclick="salva()">Salva</button>
-    <a href="{{ url_for('copioni_dettaglio', numero_sessione=numero_sessione) }}" class="btn btn--ghost">Annulla</a>
+    <a href="{{ url_for('copioni_dettaglio', codice=codice) }}" class="btn btn--ghost">Annulla</a>
     <span id="save-stato" class="editor-save-stato"></span>
 </div>
 
@@ -277,7 +277,7 @@ function inserisciRigaIntera(testo) {
 }
 
 /* ── Salvataggio asincrono ── */
-const _saveUrl = "{{ url_for('copioni_modifica', numero_sessione=numero_sessione) }}";
+const _saveUrl = "{{ url_for('copioni_modifica', codice=codice) }}";
 let _saveTimer = null;
 
 async function salva() {

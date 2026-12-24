@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 {% block content %}
 
-{% set numeri = sessioni | map(attribute='numero') | list %}
-{% set idx = numeri.index(numero_sessione) %}
+{% set numeri = sessioni | map(attribute='codice') | list %}
+{% set idx = numeri.index(codice) %}
 {% set precedente = sessioni[idx + 1] if idx + 1 < sessioni|length else None %}
 {% set successiva = sessioni[idx - 1] if idx > 0 else None %}
 
 <div class="page-header">
     <p class="page-eyebrow">
-        {% if is_template %}Showcase{% else %}Sessione {{ numero_sessione }}{% endif %}
+        {% if is_template %}Showcase{% else %}{{ nome }}{% endif %}
     </p>
     <h1 class="page-title">{{ titolo }}</h1>
 </div>
@@ -16,28 +16,28 @@
 <div class="actions-row copione-barra">
     <div class="actions-row">
         {% if precedente %}
-        <a href="{{ url_for('copioni_dettaglio', numero_sessione=precedente.numero) }}" class="btn btn--ghost">
-            ← Sessione {{ precedente.numero }}
+        <a href="{{ url_for('copioni_dettaglio', codice=precedente.codice) }}" class="btn btn--ghost">
+            ← {{ precedente.nome }}
         </a>
         {% endif %}
         <a href="{{ url_for('copioni_indice') }}" class="btn btn--ghost">Indice</a>
         {% if successiva %}
-        <a href="{{ url_for('copioni_dettaglio', numero_sessione=successiva.numero) }}" class="btn btn--ghost">
-            Sessione {{ successiva.numero }} →
+        <a href="{{ url_for('copioni_dettaglio', codice=successiva.codice) }}" class="btn btn--ghost">
+            {{ successiva.nome }} →
         </a>
         {% endif %}
     </div>
 
     <div class="actions-row">
         {% if not is_template %}
-        <form method="post" action="{{ url_for('copioni_toggle_completata', numero_sessione=numero_sessione) }}">
+        <form method="post" action="{{ url_for('copioni_toggle_completata', codice=codice) }}">
             <button type="submit" class="completata-toggle {% if completata %}completata-toggle--attivo{% endif %}">
                 <span class="completata-toggle__check">{% if completata %}✓{% endif %}</span>
                 {{ 'Completata' if completata else 'Segna come completata' }}
             </button>
         </form>
         {% endif %}
-        <a href="{{ url_for('copioni_modifica', numero_sessione=numero_sessione) }}" class="btn btn--ghost">✎ Modifica</a>
+        <a href="{{ url_for('copioni_modifica', codice=codice) }}" class="btn btn--ghost">✎ Modifica</a>
     </div>
 </div>
 

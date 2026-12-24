@@ -187,9 +187,11 @@ python3 aggiorna_sessione.py
   giocatrice mostra solo i personaggi già visibili.
 - **Senza rete**: caratteri e immagini sono dentro il progetto. Servono internet
   solo i video di YouTube della pagina Audio.
-- **Numero di una sessione**: nella pagina *Copioni*, *Cambia numero* rinomina i file
-  del copione e, se c'è, il numero nel suo titolo. Il numero grande del sommario
-  viene invece dall'ultimo evento registrato in *Cronaca*.
+- **Copioni ed episodi**: ce n'è uno per sessione, raggruppati per episodio. *Nuovo
+  copione* crea il file e lo apre; *Sposta* cambia episodio o numero rinominando i
+  file e, se c'è, il numero nel titolo. Se un episodio cambia numero i suoi copioni lo
+  seguono. I file si chiamano `episodio_02_sessione_01.md`, oppure `sessione_01.md`
+  se non hanno episodio; `…_scena_00.md`, `…_scena_01.md` se una sessione è in più file.
 - **Aggiornare**: su Windows, con l'app chiusa, doppio clic su `aggiorna.bat`. Altrove
   `git pull --ff-only`. Serve una cartella scaricata con `git clone`.
 - **Copioni**: i file `.md` in `copioni/` seguono una formattazione specifica;

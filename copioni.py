@@ -9,19 +9,40 @@ COPIONI_DIR = os.path.join(os.path.dirname(__file__), "copioni")
 #   sessione_01.md
 #   sessione_01_scena_00.md
 #   sessione_12_qualunque_cosa.md
-PATTERN_NOME_FILE = re.compile(r"^sessione_(\d+)(?:_.*)?\.md$", re.IGNORECASE)
+#   episodio_02_sessione_01.md
+#   episodio_02_sessione_01_scena_00.md
+PATTERN_NOME_FILE = re.compile(r"^(?:episodio_(\d+)_)?sessione_(\d+)((?:_.*)?\.md)$", re.IGNORECASE)
+
+# Un copione si riconosce da un solo numero, il codice: episodio * 1000 + sessione.
+# Senza episodio il codice è il numero della sessione, come è sempre stato.
+MASSIMO = 999
+
+
+def codice(episodio, sessione):
+    return (episodio or 0) * (MASSIMO + 1) + sessione
+
+
+def episodio_e_sessione(codice_):
+    """(numero dell'episodio o None, numero della sessione)"""
+    episodio, sessione = divmod(codice_, MASSIMO + 1)
+    return episodio or None, sessione
+
+
+def nome_sessione(codice_):
+    episodio, sessione = episodio_e_sessione(codice_)
+    return f"Episodio {episodio}, sessione {sessione}" if episodio else f"Sessione {sessione}"
 
 
 def _assicura_cartella():
     os.makedirs(COPIONI_DIR, exist_ok=True)
 
 
-def _estrai_numero_sessione(nome_file):
-    """Ritorna il numero di sessione (int) da un nome file, o None se non combacia."""
+def _estrai_codice(nome_file):
+    """Il codice del copione a cui appartiene un file, o None se il nome non combacia."""
     m = PATTERN_NOME_FILE.match(nome_file)
-    if not m:
+    if not m or int(m[2]) > MASSIMO:
         return None
-    return int(m.group(1))
+    return codice(int(m[1] or 0), int(m[2]))
 
 
 def _estrai_titolo(testo_md):
@@ -46,24 +67,41 @@ def estrai_titolo(testo_md):
     return _estrai_titolo(testo_md)
 
 
-def get_file_path_sessione(numero_sessione):
-    """Ritorna il percorso del primo file .md per la sessione, o None se non esiste."""
+def get_file_path_sessione(codice_):
+    """Il percorso del primo file .md del copione, o None se non esiste."""
     _assicura_cartella()
-    file_sessione = sorted([
-        f for f in os.listdir(COPIONI_DIR)
-        if f.endswith(".md") and _estrai_numero_sessione(f) == numero_sessione
-    ])
-    if not file_sessione:
-        return None
-    return os.path.join(COPIONI_DIR, file_sessione[0])
+    nomi = _file_del_copione(codice_)
+    return os.path.join(COPIONI_DIR, nomi[0]) if nomi else None
 
 
 class NumeroNonValido(ValueError):
     """Il messaggio è già scritto per chi usa la pagina."""
 
 
-def _file_della_sessione(numero):
-    return sorted(f for f in os.listdir(COPIONI_DIR) if _estrai_numero_sessione(f) == numero)
+def _file_del_copione(codice_):
+    return sorted(f for f in os.listdir(COPIONI_DIR) if _estrai_codice(f) == codice_)
+
+
+def _nome_file(codice_, resto=".md"):
+    episodio, sessione = episodio_e_sessione(codice_)
+    return (f"episodio_{episodio:02d}_" if episodio else "") + f"sessione_{sessione:02d}{resto}"
+
+
+def _controlla_libero(codice_):
+    if not 1 <= episodio_e_sessione(codice_)[1] <= MASSIMO:
+        raise NumeroNonValido(f"Il numero della sessione va da 1 a {MASSIMO}.")
+    if _file_del_copione(codice_):
+        dove = nome_sessione(codice_)
+        dove = f"per la sessione {codice_}" if dove.startswith("S") else f"in {dove[0].lower() + dove[1:]}"
+        raise NumeroNonValido(f"C'è già un copione {dove}: cambia prima il numero di quello.")
+
+
+def crea_copione(codice_, titolo=""):
+    _assicura_cartella()
+    _controlla_libero(codice_)
+    titolo = " ".join(titolo.split()) or f"Sessione {episodio_e_sessione(codice_)[1]}"
+    with open(os.path.join(COPIONI_DIR, _nome_file(codice_)), "x", encoding="utf-8") as f:
+        f.write(f"# {titolo}\n")
 
 
 def _titolo_rinumerato(testo, vecchio, nuovo):
@@ -75,31 +113,42 @@ def _titolo_rinumerato(testo, vecchio, nuovo):
     return re.sub(rf"(?m)^(\s*#{{1,2}}\s*){re.escape(titolo)}", lambda m: m.group(1) + cambiato, testo, count=1)
 
 
-def rinumera_sessione(vecchio, nuovo):
-    """Dà un altro numero a un copione, rinominando tutti i suoi file.
-    Se qualcosa va storto a metà, i file tornano come prima."""
+def rinumera(vecchio, nuovo):
+    """Sposta un copione a un altro codice, rinominando tutti i suoi file."""
     _assicura_cartella()
-    if not 1 <= nuovo <= 999:
-        raise NumeroNonValido("Il numero della sessione va da 1 a 999.")
-    nomi = _file_della_sessione(vecchio)
-    if not nomi:
-        raise NumeroNonValido(f"Nessun copione trovato per la sessione {vecchio}.")
-    if nuovo == vecchio:
-        return
-    if _file_della_sessione(nuovo):
-        raise NumeroNonValido(f"C'è già un copione per la sessione {nuovo}: cambia prima il numero di quello.")
+    if not _file_del_copione(vecchio):
+        raise NumeroNonValido(f"Nessun copione trovato: {nome_sessione(vecchio)}.")
+    if nuovo != vecchio:
+        _controlla_libero(nuovo)
+        _rinomina({vecchio: nuovo})
 
+
+def rinumera_episodio(vecchio, nuovo):
+    """I copioni seguono l'episodio che cambia numero. Restituisce {codice: codice nuovo}."""
+    _assicura_cartella()
+    spostati = {c: codice(nuovo, episodio_e_sessione(c)[1])
+                for c in {_estrai_codice(f) for f in os.listdir(COPIONI_DIR)}
+                if c is not None and episodio_e_sessione(c)[0] == vecchio}
+    for arrivo in spostati.values():
+        _controlla_libero(arrivo)
+    _rinomina(spostati)
+    return spostati
+
+
+def _rinomina(spostati):
+    """Rinomina i file di uno o più copioni e, se cambia, il numero nel loro titolo.
+    Se qualcosa va storto a metà, i file tornano come prima."""
     fatti = []      # (percorso di prima, percorso nuovo, contenuto di prima)
     try:
-        for nome in nomi:
+        for nome, vecchio, nuovo in [(f, v, n) for v, n in spostati.items() for f in _file_del_copione(v)]:
             prima = os.path.join(COPIONI_DIR, nome)
-            dopo = os.path.join(COPIONI_DIR, re.sub(r"\d+", f"{nuovo:02d}", nome, count=1))
+            dopo = os.path.join(COPIONI_DIR, _nome_file(nuovo, PATTERN_NOME_FILE.match(nome)[3]))
             # newline="": gli a capo del file restano quelli che erano
             with open(prima, "r", encoding="utf-8", newline="") as f:
                 testo = f.read()
             os.rename(prima, dopo)
             fatti.append((prima, dopo, testo))
-            rinumerato = _titolo_rinumerato(testo, vecchio, nuovo)
+            rinumerato = _titolo_rinumerato(testo, episodio_e_sessione(vecchio)[1], episodio_e_sessione(nuovo)[1])
             if rinumerato != testo:
                 with open(dopo, "w", encoding="utf-8", newline="") as f:
                     f.write(rinumerato)
@@ -114,21 +163,22 @@ def rinumera_sessione(vecchio, nuovo):
 
 def elenca_sessioni():
     """Scansiona la cartella copioni/ e ritorna una lista di dict:
-    [{"numero": 1, "titolo": "...", "file_count": 2}, ...]
-    ordinata per numero di sessione decrescente (la più recente prima)."""
+    [{"codice": 2001, "episodio": 2, "numero": 1, "nome": "Episodio 2, sessione 1",
+      "titolo": "...", "file_count": 2}, ...]
+    dalla più recente: prima l'episodio, poi la sessione."""
     _assicura_cartella()
-    sessioni = {}  # numero -> {"titolo": str|None, "files": [nomi_file ordinati]}
+    sessioni = {}  # codice -> {"titolo": str|None, "files": [nomi_file ordinati]}
 
     nomi_file = sorted(os.listdir(COPIONI_DIR))  # ordine alfabetico, garantisce scena_00 prima di scena_01
     for nome_file in nomi_file:
-        numero = _estrai_numero_sessione(nome_file)
-        if numero is None:
+        chiave = _estrai_codice(nome_file)
+        if chiave is None:
             continue  # file che non segue la convenzione, ignorato silenziosamente
-        sessioni.setdefault(numero, {"titolo": None, "files": []})
-        sessioni[numero]["files"].append(nome_file)
+        sessioni.setdefault(chiave, {"titolo": None, "files": []})
+        sessioni[chiave]["files"].append(nome_file)
 
     risultato = []
-    for numero, dati in sessioni.items():
+    for chiave, dati in sessioni.items():
         if dati["titolo"] is None and dati["files"]:
             primo_file = dati["files"][0]
             path = os.path.join(COPIONI_DIR, primo_file)
@@ -138,13 +188,17 @@ def elenca_sessioni():
                 dati["titolo"] = _estrai_titolo(testo)
             except OSError:
                 pass
+        episodio, numero = episodio_e_sessione(chiave)
         risultato.append({
+            "codice": chiave,
+            "episodio": episodio,
             "numero": numero,
+            "nome": nome_sessione(chiave),
             "titolo": dati["titolo"] or f"Sessione {numero}",
             "file_count": len(dati["files"]),
         })
 
-    risultato.sort(key=lambda s: s["numero"], reverse=True)
+    risultato.sort(key=lambda s: s["codice"], reverse=True)
     return risultato
 
 
@@ -215,7 +269,7 @@ def _proteggi_blocchi_master_e_personaggi(testo_md):
     return pattern.sub(sostituisci, testo_md)
 
 
-def renderizza_sessione(numero_sessione):
+def renderizza_sessione(codice_):
     """Legge e concatena tutti i file di una sessione, applica il
     riconoscimento Master/personaggio, converte in HTML, ed estrae la
     lista degli heading H2 (per l'indice di navigazione laterale).
@@ -233,15 +287,12 @@ def renderizza_sessione(numero_sessione):
     BeautifulSoup, invece di fidarci di toc_tokens.
     """
     sessioni = elenca_sessioni()
-    info = next((s for s in sessioni if s["numero"] == numero_sessione), None)
+    info = next((s for s in sessioni if s["codice"] == codice_), None)
     if info is None:
         return None, None, None
 
     _assicura_cartella()
-    nomi_file = sorted([
-        f for f in os.listdir(COPIONI_DIR)
-        if _estrai_numero_sessione(f) == numero_sessione
-    ])
+    nomi_file = _file_del_copione(codice_)
 
     testo_completo = []
     for nome_file in nomi_file:

@@ -82,3 +82,90 @@ def test_se_un_file_non_si_rinomina_torna_tutto_come_prima(client, cartella, mon
     assert sorted(os.listdir(cartella.percorso)) == ["sessione_03_a.md", "sessione_03_b.md"]
     assert (cartella.percorso / "sessione_03_a.md").read_text() == "# Sessione 3\n"
     assert db.get_sessione_completata(3)
+
+
+# --- EPISODI ---
+
+def leggi(risposta):
+    return risposta.get_data(as_text=True)
+
+
+def test_la_stessa_sessione_in_episodi_diversi(client, cartella):
+    db.add_episodio(2, "La cattedrale")
+    cartella("sessione_01.md", "# Prologo\n")
+    cartella("episodio_01_sessione_01.md", "# Sbarco\n")
+    cartella("episodio_02_sessione_01_a.md", "# Portone\n")
+    cartella("episodio_02_sessione_01_b.md", "Seconda scena\n")
+    pagina = leggi(client.get("/copioni"))
+    # prima l'episodio più recente; chi non ha episodio in fondo
+    assert [pagina.index(t) for t in ("La cattedrale", "Portone", "Episodio 1", "Sbarco", "Prologo")] == \
+        sorted(pagina.index(t) for t in ("La cattedrale", "Portone", "Episodio 1", "Sbarco", "Prologo"))
+    assert "Seconda scena" in leggi(client.get("/copioni/2001")) and "Sbarco" in leggi(client.get("/copioni/1001"))
+    assert "Prologo" in leggi(client.get("/copioni/1"))
+
+
+def test_assegnare_un_copione_a_un_episodio(client, cartella):
+    db.add_episodio(2)
+    cartella("sessione_03_scena_00.md", "# Sessione 3\n")
+    db.set_sessione_completata(3, True)
+    client.post("/copioni/3/numero", data={"numero": "3", "episodio": "2"})
+    assert os.listdir(cartella.percorso) == ["episodio_02_sessione_03_scena_00.md"]
+    assert db.get_sessione_completata(2003) and not db.get_sessione_completata(3)
+    client.post("/copioni/2003/numero", data={"numero": "1", "episodio": ""})
+    assert os.listdir(cartella.percorso) == ["sessione_01_scena_00.md"]
+    assert (cartella.percorso / "sessione_01_scena_00.md").read_text() == "# Sessione 1\n"
+    assert "non esiste più" in leggi(client.post("/copioni/1/numero", data={"numero": "1", "episodio": "9"},
+                                                 follow_redirects=True))
+
+
+def test_i_copioni_seguono_l_episodio_che_cambia_numero(client, cartella):
+    due = db.add_episodio(2)
+    cartella("episodio_02_sessione_01.md")
+    cartella("episodio_02_sessione_02.md")
+    db.set_sessione_completata(2002, True)
+    client.post(f"/episodi/{due}/modifica", data={"numero": "5", "titolo": ""})
+    assert sorted(os.listdir(cartella.percorso)) == ["episodio_05_sessione_01.md", "episodio_05_sessione_02.md"]
+    assert db.get_sessione_completata(5002) and db.get_all_episodi()[0]["numero"] == 5
+
+
+def test_un_episodio_non_prende_i_copioni_di_un_altro(client, cartella):
+    due = db.add_episodio(2)
+    cartella("episodio_02_sessione_01.md")
+    cartella("episodio_05_sessione_01.md")            # di un episodio 5 eliminato
+    pagina = leggi(client.post(f"/episodi/{due}/modifica", data={"numero": "5", "titolo": ""}, follow_redirects=True))
+    assert "già" in pagina and db.get_all_episodi()[0]["numero"] == 2
+    assert sorted(os.listdir(cartella.percorso)) == ["episodio_02_sessione_01.md", "episodio_05_sessione_01.md"]
+
+
+def test_eliminare_un_episodio_non_tocca_i_copioni(client, cartella):
+    due = db.add_episodio(2)
+    cartella("episodio_02_sessione_01.md", "# Portone\n")
+    client.post(f"/episodi/{due}/elimina")
+    assert "Portone" in leggi(client.get("/copioni")) and os.listdir(cartella.percorso) == ["episodio_02_sessione_01.md"]
+
+
+def test_nuovo_copione(client, cartella):
+    db.add_episodio(1)
+    db.add_episodio(2)
+    risposta = client.post("/copioni/nuovo", data={"episodio": "2", "numero": "1", "titolo": " Il portone "})
+    assert risposta.headers["Location"].endswith("/copioni/2001/modifica")
+    assert (cartella.percorso / "episodio_02_sessione_01.md").read_text(encoding="utf-8") == "# Il portone\n"
+    # non si sovrascrive, e il prossimo proposto è il 2
+    assert "già un copione" in leggi(client.post("/copioni/nuovo", data={"episodio": "2", "numero": "1", "titolo": "x"},
+                                                 follow_redirects=True))
+    assert 'name="numero" class="form-input" min="1" max="999" step="1" required value="2"' in leggi(client.get("/copioni"))
+    client.post("/copioni/nuovo", data={"episodio": "", "numero": "7", "titolo": ""})
+    assert (cartella.percorso / "sessione_07.md").read_text() == "# Sessione 7\n"
+
+
+def test_la_cronaca_porta_al_copione(client, cartella, monkeypatch):
+    import app as registro
+    due = db.add_episodio(2)
+    db.add_evento(1, "Portone", episodio_id=due)
+    assert "/copioni/2001" not in leggi(client.get("/eventi"))
+    cartella("episodio_02_sessione_01.md")
+    assert "/copioni/2001" in leggi(client.get("/eventi"))
+    monkeypatch.setattr(registro, "modalita_giocatrice_attiva", True)
+    assert "/copioni/2001" not in leggi(client.get("/eventi"))        # è ancora una bozza
+    db.set_sessione_completata(2001, True)
+    assert "/copioni/2001" in leggi(client.get("/eventi"))

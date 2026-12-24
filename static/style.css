@@ -363,7 +363,7 @@ a.related-item:hover::before, .related-item:has(.related-item__link:hover)::befo
 .related-item form { margin: 0; }
 
 /* il numero di una sessione, tra i copioni */
-.numero { flex: none; display: flex; align-items: center; }
+.numero { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; }
 .numero > summary { list-style: none; }
 .numero > summary::-webkit-details-marker { display: none; }
 .numero[open] > summary { display: none; }
@@ -373,6 +373,9 @@ a.related-item:hover::before, .related-item:has(.related-item__link:hover)::befo
 .numero .form-input { width: 84px; padding: 5px 10px; }
 .numero .form-input--largo { width: 230px; }
 .form-due { display: grid; grid-template-columns: 1fr 170px; gap: 18px; }
+
+.gruppo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 34px 0 14px; font-family: var(--font-display); font-stretch: 64%; font-weight: 700; font-size: 2.1rem; line-height: 1.05; overflow-wrap: anywhere; text-shadow: var(--ombra-testo); }
+.gruppo .episodio__numero { text-shadow: none; }
 
 /* ---------- Moduli ---------- */
 
@@ -520,6 +523,7 @@ a.related-item:hover::before, .related-item:has(.related-item__link:hover)::befo
     .main--dossier { display: block; padding: 0; }
     .elenco { display: none; }
     .related-item:has(.numero) { flex-wrap: wrap; }
+    .numero[open] { width: 100%; }
     .related-item:has(.numero) .related-item__link { flex: 1 0 100%; flex-wrap: wrap; }
     .dossier { padding: 24px 16px 40px; overflow: clip; }
     .dossier__testa { flex-direction: column; gap: 14px; }

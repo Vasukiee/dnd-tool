@@ -24,6 +24,8 @@
         {% endfor %}
         <div class="actions-row">
             <a class="btn btn--ghost btn--piccolo" href="{{ url_for('nuovo_evento', episodio_id=s.episodio_id or '', sessione=s.sessione) }}">+ Evento</a>
+            {% set copione = codice(s.episodio_numero, s.sessione) if s.sessione < 1000 %}
+            {% if copione in copioni_aperti %}<a class="btn btn--ghost btn--piccolo" href="{{ url_for('copioni_dettaglio', codice=copione) }}">Copione</a>{% endif %}
             <details class="numero">
                 <summary class="btn btn--ghost btn--piccolo">Sposta sessione</summary>
                 <form method="post" action="{{ url_for('sposta_sessione') }}">

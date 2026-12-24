@@ -4,6 +4,7 @@ from werkzeug.security import check_password_hash
 import logging
 import os
 import time
+from itertools import groupby
 import db
 import copioni
 import cronaca
@@ -78,44 +79,68 @@ def home():
 
 # --- COPIONI ---
 
+def _copioni_visibili():
+    """I copioni che si possono aprire adesso, con la loro spunta."""
+    completate = db.get_sessioni_completate_map()
+    elenco = [{**s, "completata": completate.get(s["codice"], False), "is_template": s["codice"] == SESSIONE_TEMPLATE_NUMERO}
+              for s in copioni.elenca_sessioni()]
+    return [s for s in elenco if s["completata"] or s["is_template"] or not modalita_giocatrice_attiva]
+
+
 @app.route("/copioni")
 def copioni_indice():
-    sessioni = copioni.elenca_sessioni()
-    completate_map = db.get_sessioni_completate_map()
-
-    if modalita_giocatrice_attiva:
-        sessioni = [
-            s for s in sessioni
-            if s["numero"] == SESSIONE_TEMPLATE_NUMERO
-               or completate_map.get(s["numero"], False)
-        ]
-
-    for s in sessioni:
-        s["completata"] = completate_map.get(s["numero"], False)
-        s["is_template"] = (s["numero"] == SESSIONE_TEMPLATE_NUMERO)
-
-    return render_template("copioni_indice.html", active="copioni", sessioni=sessioni)
+    sessioni, episodi = _copioni_visibili(), db.get_all_episodi()
+    titoli = {e["numero"]: e["titolo"] for e in episodi}
+    gruppi = [{"numero": numero, "titolo": titoli.get(numero, ""), "sessioni": list(sue)}
+              for numero, sue in groupby(sessioni, key=lambda s: s["episodio"])]
+    # Il prossimo copione, di solito, è la sessione dopo l'ultima dell'episodio in corso
+    in_corso = episodi[0]["numero"] if episodi else None
+    ultima = max((s["numero"] for s in sessioni if s["episodio"] == in_corso), default=0)
+    return render_template("copioni_indice.html", active="copioni", gruppi=gruppi, episodi=episodi,
+                           in_corso=in_corso, prossima=min(ultima + 1, copioni.MASSIMO))
 
 
-@app.route("/copioni/<int:numero_sessione>")
-def copioni_dettaglio(numero_sessione):
-    is_template = (numero_sessione == SESSIONE_TEMPLATE_NUMERO)
-    completata = db.get_sessione_completata(numero_sessione)
+def _codice_dal_modulo():
+    """Il codice scelto con episodio e numero; il numero sbagliato diventa 0, che non è valido."""
+    scritto, episodio = request.form.get("numero", "").strip(), _int_or_none(request.form.get("episodio"))
+    if episodio and episodio not in {e["numero"] for e in db.get_all_episodi()}:
+        raise copioni.NumeroNonValido("Quell'episodio non esiste più.")
+    numero = int(scritto) if scritto.isascii() and scritto.isdigit() and int(scritto) <= copioni.MASSIMO else 0
+    return copioni.codice(episodio, numero)
+
+
+@app.route("/copioni/nuovo", methods=["POST"])
+def copioni_nuovo():
+    try:
+        codice = _codice_dal_modulo()
+        copioni.crea_copione(codice, request.form.get("titolo", ""))
+    except copioni.NumeroNonValido as errore:
+        flash(str(errore))
+        return redirect(url_for("copioni_indice"))
+    db.set_sessione_completata(codice, False)       # una spunta rimasta da un copione che non c'è più
+    return redirect(url_for("copioni_modifica", codice=codice))
+
+
+@app.route("/copioni/<int:codice>")
+def copioni_dettaglio(codice):
+    is_template = (codice == SESSIONE_TEMPLATE_NUMERO)
+    completata = db.get_sessione_completata(codice)
 
     if modalita_giocatrice_attiva and not is_template and not completata:
         flash("Questa sessione non è ancora disponibile.")
         return redirect(url_for("copioni_indice"))
 
-    titolo, html, heading_list = copioni.renderizza_sessione(numero_sessione)
+    titolo, html, heading_list = copioni.renderizza_sessione(codice)
     if html is None:
-        flash(f"Nessun copione trovato per la sessione {numero_sessione}.")
+        flash("Nessun copione trovato per quella sessione.")
         return redirect(url_for("copioni_indice"))
 
     sessioni = copioni.elenca_sessioni()
     return render_template(
         "copioni_dettaglio.html",
         active="copioni",
-        numero_sessione=numero_sessione,
+        codice=codice,
+        nome=copioni.nome_sessione(codice),
         titolo=titolo,
         contenuto_html=html,
         heading_list=heading_list,
@@ -125,12 +150,12 @@ def copioni_dettaglio(numero_sessione):
     )
 
 
-@app.route("/copioni/<int:numero_sessione>/modifica", methods=["GET", "POST"])
-def copioni_modifica(numero_sessione):
-    percorso = copioni.get_file_path_sessione(numero_sessione)
+@app.route("/copioni/<int:codice>/modifica", methods=["GET", "POST"])
+def copioni_modifica(codice):
+    percorso = copioni.get_file_path_sessione(codice)
     if percorso is None:
         flash("File copione non trovato o sessione non esistente.")
-        return redirect(url_for("copioni_dettaglio", numero_sessione=numero_sessione))
+        return redirect(url_for("copioni_dettaglio", codice=codice))
     if request.method == "POST":
         if request.is_json:
             testo = request.get_json(force=True).get("contenuto", "")
@@ -141,40 +166,39 @@ def copioni_modifica(numero_sessione):
         with open(percorso, "w", encoding="utf-8") as fh:
             fh.write(testo)
         flash("Copione salvato.")
-        return redirect(url_for("copioni_dettaglio", numero_sessione=numero_sessione))
+        return redirect(url_for("copioni_dettaglio", codice=codice))
     with open(percorso, "r", encoding="utf-8") as fh:
         testo = fh.read()
-    titolo = copioni.estrai_titolo(testo) or f"Sessione {numero_sessione}"
+    titolo = copioni.estrai_titolo(testo) or copioni.nome_sessione(codice)
     return render_template(
         "copioni_modifica.html",
         active="copioni",
-        numero_sessione=numero_sessione,
+        codice=codice,
         titolo=titolo,
         contenuto=testo,
         nome_file=os.path.basename(percorso),
     )
 
 
-@app.route("/copioni/<int:numero_sessione>/toggle-completata", methods=["POST"])
-def copioni_toggle_completata(numero_sessione):
-    nuovo_stato = not db.get_sessione_completata(numero_sessione)
-    db.set_sessione_completata(numero_sessione, nuovo_stato)
-    return redirect(url_for("copioni_dettaglio", numero_sessione=numero_sessione))
+@app.route("/copioni/<int:codice>/toggle-completata", methods=["POST"])
+def copioni_toggle_completata(codice):
+    nuovo_stato = not db.get_sessione_completata(codice)
+    db.set_sessione_completata(codice, nuovo_stato)
+    return redirect(url_for("copioni_dettaglio", codice=codice))
 
 
-@app.route("/copioni/<int:numero_sessione>/numero", methods=["POST"])
-def copioni_numero(numero_sessione):
-    scritto = request.form.get("numero", "").strip()
-    nuovo = int(scritto) if scritto.isascii() and scritto.isdigit() else 0
-    if numero_sessione != SESSIONE_TEMPLATE_NUMERO:
+@app.route("/copioni/<int:codice>/numero", methods=["POST"])
+def copioni_numero(codice):
+    if codice != SESSIONE_TEMPLATE_NUMERO:
         try:
-            copioni.rinumera_sessione(numero_sessione, nuovo)
+            nuovo = _codice_dal_modulo()
+            copioni.rinumera(codice, nuovo)
         except copioni.NumeroNonValido as errore:
             flash(str(errore))
         else:
-            if nuovo != numero_sessione:
-                db.rinumera_sessione_copione(numero_sessione, nuovo)
-                flash(f"La sessione {numero_sessione} ora è la sessione {nuovo}.")
+            if nuovo != codice:
+                db.rinumera_sessione_copione(codice, nuovo)
+                flash(f"{copioni.nome_sessione(codice)}: ora è {copioni.nome_sessione(nuovo).lower()}.")
     return redirect(url_for("copioni_indice"))
 
 
@@ -540,7 +564,8 @@ def lista_eventi():
     gruppi = cronaca.per_episodi(eventi, episodi) if vista == "episodi" else cronaca.per_sessioni(eventi)
     return render_template("eventi_lista.html", active="eventi", vista=vista, gruppi=gruppi, episodi=episodi,
                            aperto=_int_or_none(request.args.get("aperto")),
-                           prossimo=episodi[0]["numero"] + 1 if episodi else 1)
+                           prossimo=episodi[0]["numero"] + 1 if episodi else 1,
+                           copioni_aperti={s["codice"] for s in _copioni_visibili()}, codice=copioni.codice)
 
 
 def _salva_evento(salva, messaggio):
@@ -624,6 +649,8 @@ def _salva_episodio(salva, messaggio):
             flash(messaggio)
         except db.NumeroOccupato:
             flash(f"C'è già un episodio {numero}.")
+        except copioni.NumeroNonValido as errore:
+            flash(f"L'episodio non ha cambiato numero. {errore}")
     return redirect(url_for("lista_eventi"))
 
 
@@ -635,8 +662,19 @@ def nuovo_episodio():
 
 @app.route("/episodi/<int:episodio_id>/modifica", methods=["POST"])
 def modifica_episodio(episodio_id):
-    return _salva_episodio(lambda numero, titolo: db.aggiorna_episodio(episodio_id, numero, titolo),
-                           "Episodio aggiornato.")
+    def salva(numero, titolo):
+        prima = next((e["numero"] for e in db.get_all_episodi() if e["id"] == episodio_id), None)
+        db.aggiorna_episodio(episodio_id, numero, titolo)
+        if prima is None or prima == numero:
+            return
+        try:
+            spostati = copioni.rinumera_episodio(prima, numero)
+        except copioni.NumeroNonValido:
+            db.aggiorna_episodio(episodio_id, prima, titolo)        # episodio e copioni restano insieme
+            raise
+        for vecchio, nuovo in spostati.items():
+            db.rinumera_sessione_copione(vecchio, nuovo)
+    return _salva_episodio(salva, "Episodio aggiornato.")
 
 
 @app.route("/episodi/<int:episodio_id>/elimina", methods=["POST"])
