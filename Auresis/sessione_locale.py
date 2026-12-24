@@ -7,6 +7,7 @@ Copione, vista live, musica e immagini girano da questo PC. Gli indizi che
 sblocchi arrivano da soli sul sito online, dove la giocatrice ha la sua lavagna
 (vedi sincronia.py). Serve il DATABASE_URL del database online nel file .env.
 """
+import errno
 import os
 import signal
 import socket
@@ -102,28 +103,65 @@ def suoni(percorso):
             for nome, file, url, scaricato in righe]
 
 
+def _motivo(e):
+    if getattr(e, "errno", None) == errno.ENOSPC or "disk is full" in str(e):
+        return "il disco del PC è pieno"
+    return f"{type(e).__name__}: {str(e).strip()}"
+
+
+def _avviso_sito(conf):
+    if (conf.get("REGISTRO_URL") or "").strip():
+        return None
+    return ("ATTENZIONE: nel file .env manca l'indirizzo del sito online. Mentre giocate dal PC il sito può\n"
+            "addormentarsi, e la giocatrice aspetterebbe circa un minuto per aprire la lavagna. Manca anche\n"
+            "il collegamento «Apri online». Aggiungi questa riga, con il tuo indirizzo:\n"
+            "REGISTRO_URL=https://...")
+
+
+def _conserva_copia(s):
+    tenuta = os.path.join(CARTELLA, f"non-inviata-{time.strftime('%Y%m%d-%H%M%S')}.db")
+    da, a = s.apri_copia(COPIA), None
+    try:
+        a = sqlite3.connect(tenuta)
+        da.backup(a)
+    finally:
+        da.close()
+        if a is not None:
+            a.close()
+    print(f"Ho conservato la partita del PC in {tenuta}")
+
+
 def _prepara_copia(sincronia, senza_copia, conf):
-    """Prima manda ciò che era rimasto indietro, poi rifà la copia. Se il
-    database online non risponde si gioca con la copia che c'è."""
+    """Prima manda ciò che era rimasto indietro, poi rifà la copia. Se qualcosa
+    non riesce si gioca con la copia che c'è: finché non è tutto online, o
+    messo da parte, non va sostituita."""
     import sincronia as s
+    with open(os.path.join(QUI, "schema.sql"), encoding="utf-8") as f:
+        schema = f.read()
     esiste = os.path.exists(COPIA)
     if esiste:
         try:
+            s.allinea_copia(COPIA, schema)
             sincronia.invia(finale=True)
         except s.NonRaggiungibile as e:
             print(f"Il database online non risponde ({e}).")
             print("Parto dalla copia già sul PC: ciò che sblocchi partirà appena torna.")
             return
+        except Exception as e:  # noqa: BLE001 - un errore qui non deve impedire di giocare
+            print(f"Non riesco a mandare online ciò che era rimasto sul PC ({_motivo(e)}).")
+            print("Parto dalla copia già sul PC, senza rifarla: non si perde niente, ma le modifiche fatte\n"
+                  "online dopo quella copia qui non ci sono.")
+            return
         if senza_copia:
             return
         if sincronia.non_inviate:
             # La copia nuova sostituisce questa: ciò che online non è entrato si conserva
-            tenuta = os.path.join(CARTELLA, f"non-inviata-{time.strftime('%Y%m%d-%H%M%S')}.db")
-            da, a = s.apri_copia(COPIA), sqlite3.connect(tenuta)
-            da.backup(a)
-            da.close()
-            a.close()
-            print(f"Ho conservato la partita del PC in {tenuta}")
+            try:
+                _conserva_copia(s)
+            except Exception as e:  # noqa: BLE001
+                print(f"Non riesco a mettere da parte la partita del PC ({_motivo(e)}).")
+                print("Parto dalla copia già sul PC, senza rifarla.")
+                return
     elif senza_copia:
         sys.exit("Non c'è ancora nessuna copia: avvia senza --senza-copia.")
     print("Copio la campagna sul PC…", flush=True)
@@ -133,21 +171,22 @@ def _prepara_copia(sincronia, senza_copia, conf):
         if hasattr(online, "set_session"):
             # Un'unica fotografia coerente, in sola lettura
             online.set_session(isolation_level="REPEATABLE READ", readonly=True)
-        with open(os.path.join(QUI, "schema.sql"), encoding="utf-8") as f:
-            s.copia_campagna(online, COPIA, f.read())
+        s.copia_campagna(online, COPIA, schema)
         sincronia.dimentica()
-        online.rollback()
+        # Da qui la copia nuova è già al suo posto
         try:
+            online.rollback()
             n = s.copia_suoni(online, COPIA, conf.get("SUPABASE_URL"), conf.get("SUPABASE_BUCKET") or "SFX")
             print(f"Copia pronta ({os.path.getsize(COPIA) / 1048576:.0f} MB, {n} effetti sonori).")
             if not conf.get("SUPABASE_URL"):
                 print("Senza SUPABASE_URL nel file .env la soundboard resta vuota.")
         except Exception as e:  # noqa: BLE001 - la soundboard non deve impedire di giocare
             print(f"Copia pronta, ma senza effetti della soundboard ({e}).")
-    except s.psycopg2.Error as e:
+    except Exception as e:  # noqa: BLE001 - se una copia c'è, si gioca con quella
         if not esiste:
-            sys.exit(f"Non riesco a leggere il database online, e non c'è ancora una copia sul PC: {e}")
-        print(f"Copia non riuscita ({str(e).strip()}): uso quella precedente.")
+            sys.exit(f"Copia non riuscita, e non c'è ancora una copia precedente sul PC: {_motivo(e)}")
+        print(f"Copia non riuscita ({_motivo(e)}).")
+        print("Parto dalla copia già sul PC: le modifiche fatte online dopo quella copia qui non ci sono.")
     finally:
         if online is not None:
             online.close()
@@ -202,6 +241,9 @@ def main(argomenti=None, porta=5000):
     print(f"\nSessione dal PC: http://127.0.0.1:{porta}\n"
           "Gli indizi che sblocchi arrivano da soli sulla lavagna online.\n"
           "A fine sessione premi Ctrl+C e aspetta il messaggio di chiusura.\n", flush=True)
+    avviso = _avviso_sito(conf)
+    if avviso:
+        print(avviso + "\n", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -215,6 +257,9 @@ def main(argomenti=None, porta=5000):
     except s.NonRaggiungibile:
         s.di("Il database online non risponde. Non hai perso niente: è tutto nella copia sul PC,\n"
               "e partirà da solo al prossimo avvio di sessione_locale.py.")
+    except Exception as e:  # noqa: BLE001
+        s.di(f"L'ultimo invio non è riuscito ({_motivo(e)}). Non hai perso niente: è tutto nella copia\n"
+             "sul PC, e si riprova al prossimo avvio di sessione_locale.py.")
 
 
 if __name__ == "__main__":

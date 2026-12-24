@@ -123,6 +123,18 @@ def apri_copia(percorso):
     return conn
 
 
+def allinea_copia(percorso, schema):
+    """Aggiunge alla copia fatta con una versione precedente dell'app le colonne
+    nuove. Le tabelle della sincronia non si toccano: ricrearle vuote farebbe
+    sembrare nuova ogni partita."""
+    import db  # legge le variabili d'ambiente all'import: a questo punto ci sono
+    conn = apri_copia(percorso)
+    try:
+        db._allinea_colonne_sqlite(conn, schema)
+    finally:
+        conn.close()
+
+
 def _per_sqlite(v):
     if isinstance(v, memoryview):
         return bytes(v)
@@ -447,8 +459,26 @@ class Sincronia:
     # --- PC -> online ---
     @staticmethod
     def _leggi_mappa(conn):
-        return {r["locale_id"]: dict(r, confermato=json.loads(r["confermato"]), in_volo=json.loads(r["in_volo"]))
-                for r in conn.execute("SELECT * FROM _sincronia")}
+        mappa = {r["locale_id"]: dict(r, confermato=json.loads(r["confermato"]), in_volo=json.loads(r["in_volo"]))
+                 for r in conn.execute("SELECT * FROM _sincronia")}
+        # Una copia di una versione precedente non conosce i campi nuovi della
+        # partita: partono dal valore di adesso. Va scritto subito, una volta
+        # sola: ricalcolato a ogni lettura, il campo sembrerebbe sempre già
+        # inviato e le modifiche fatte in sessione non partirebbero mai.
+        campi = ("nome", "scena_corrente", *CAMPI_FINALI)
+        incomplete = {i for i, r in mappa.items()
+                      if any(k not in r["confermato"][parte] for parte in ("visto", "base") for k in campi)}
+        if incomplete:
+            for c in _cronologie(conn):
+                if c["id"] not in incomplete:
+                    continue
+                conf, adesso = mappa[c["id"]]["confermato"], {k: c[k] for k in campi if k in c}
+                for parte in ("visto", "base"):
+                    conf[parte] = {**adesso, **conf[parte]}
+                conn.execute("UPDATE _sincronia SET confermato = ? WHERE locale_id = ?",
+                             (json.dumps(conf), c["id"]))
+            conn.commit()
+        return mappa
 
     def _da_mandare(self, conn, mappa, finale):
         adesso, out = time.monotonic(), []
