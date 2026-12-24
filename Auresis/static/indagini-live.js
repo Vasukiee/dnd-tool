@@ -720,6 +720,8 @@
             const vecchio = statiPrecedenti[id];
             if (vecchio === "ASSENTE" && nuovo !== "ASSENTE") animNew.add(id);
             if (vecchio === "BLOCCATO_VISIBILE" && nuovo === "SCOPERTO") animRevealed.add(id);
+            // Lo stato non dice come è stato sbloccato, ma dal copione è sempre a mano
+            if (vecchio !== "SCOPERTO" && nuovo === "SCOPERTO" && nodoById[id]) nodoById[id].sbloccato_manualmente = true;
         });
 
         renderTutti(animNew, animRevealed, null, null, null);
@@ -1032,7 +1034,6 @@
         };
         attesa(true);
 
-        const statiPrecedenti = Object.assign({}, statiCorrente);
         try {
             const resp = await inviaComando(window.INDAGINI_LIVE_CONFIG.endpoints.sbloccaNodo.replace("__NODO_ID__", nodoId), { manuale: true });
             if (!resp.ok) {
@@ -1041,10 +1042,13 @@
             }
             const data = await resp.json();
 
-            data.nodi.forEach(n => { nodoById[n.id] = n; });
+            data.nodi.forEach(n => { nodoById[n.id] = Object.assign(nodoById[n.id] || {}, n); });
             aggiornaPuntiInteresse(data.punti_interesse);
             aggiornaOrologio(data.orologio);
             const nuoviStati = data.stati;
+            // Letti ora, non al clic: con due sblocchi ravvicinati il primo
+            // suonerebbe due volte
+            const statiPrecedenti = statiCorrente;
 
             const animNew = new Set();
             const animRevealed = new Set();
