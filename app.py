@@ -840,28 +840,26 @@ def toggle_modalita_giocatrice():
 
 @app.route("/sblocca-modalita", methods=["GET", "POST"])
 def sblocca_modalita():
-    next_url = request.args.get("next") or "/"
-    if not next_url.startswith("/"):
-        next_url = "/"
+    global modalita_giocatrice_attiva
+    destinazione = request.values.get("next") or "/"
+    if not destinazione.startswith("/") or destinazione[1:2] in ("/", "\\"):     # solo pagine di qui
+        destinazione = "/"
 
+    esito, tentativi = "chiedi", 0
     if request.method == "POST":
-        next_url = request.form.get("next") or "/"
-        if not next_url.startswith("/"):
-            next_url = "/"
-        password = request.form.get("password", "")
         hash_salvato = db.get_password_master()
         if not hash_salvato:
-            flash("Nessuna password impostata. Usa imposta_password.py per configurarla.")
-            return render_template("sblocca_modalita.html", next_url=next_url)
-        if check_password_hash(hash_salvato, password):
-            global modalita_giocatrice_attiva
+            esito = "senza_password"
+        elif check_password_hash(hash_salvato, request.form.get("password", "")):
+            esito = "consentito"
             modalita_giocatrice_attiva = False
             session["sbloccato"] = True
-            return render_template("sblocca_redirect.html", next_url=next_url)
-        flash("Password non corretta.")
-        return render_template("sblocca_modalita.html", next_url=next_url)
-
-    return render_template("sblocca_modalita.html", next_url=next_url)
+            session.pop("tentativi", None)
+        else:
+            esito = "negato"
+            tentativi = session["tentativi"] = session.get("tentativi", 0) + 1
+    return render_template("sblocca_modalita.html", next_url=destinazione, esito=esito, tentativi=tentativi,
+                           stats=db.get_stats_riepilogo() if esito == "consentito" else None)
 
 
 # --- AUDIO ---

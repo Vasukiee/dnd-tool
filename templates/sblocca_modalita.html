@@ -1,22 +1,102 @@
 {% extends "base.html" %}
-{% block title %}Sblocco — Il Registro{% endblock %}
+{% block title %}Accesso — Il Registro{% endblock %}
 {% block content %}
 
-<div class="page-header">
-    <p class="page-eyebrow">Riservato a chi conduce</p>
-    <h1 class="page-title">Inserisci la password</h1>
-</div>
+{% macro riga(n) %}<p class="terminale__riga" style="--n: {{ n }}">&gt; {{ caller() }}</p>{% endmacro %}
 
-<form method="post" action="{{ url_for('sblocca_modalita') }}" class="foglio">
-    <input type="hidden" name="next" value="{{ next_url }}">
-    <div class="form-field">
-        <label class="form-label" for="password">Password master</label>
-        <input class="form-input" type="password" id="password" name="password" autofocus required>
-    </div>
-    <div class="actions-row">
-        <button type="submit" class="btn">Sblocca</button>
-        <a href="{{ next_url }}" class="btn btn--ghost">Annulla</a>
-    </div>
-</form>
+<section class="terminale {% if esito == 'negato' %}terminale--negato{% endif %}">
+    <h1 class="terminale__barra">Il Registro, terminale di accesso</h1>
+    <div class="terminale__schermo" id="schermo">
 
+    {% if esito == 'consentito' %}
+        {% call riga(0) %}Verifica della password <b>valida</b>{% endcall %}
+        {% call riga(1) %}Tolgo i sigilli all'archivio <b>fatto</b>{% endcall %}
+        {% call riga(3) %}Recupero i personaggi, anche quelli nascosti <b>{{ stats.npc_totali }}</b>{% endcall %}
+        {% call riga(5) %}Recupero incarichi e luoghi <b>{{ stats.quest_attive + stats.locations_totali }}</b>{% endcall %}
+        {% call riga(7) %}Rileggo la cronaca <b>{{ stats.eventi_totali }}</b>{% endcall %}
+        {% call riga(9) %}Apro la vista Master <b>{{ next_url }}</b>{% endcall %}
+        <div class="carico">
+            <div class="carico__pista" role="progressbar" aria-label="Caricamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="pista"><div class="carico__pieno"></div></div>
+            <span class="carico__quanto" id="quanto">0%</span>
+        </div>
+        <p class="consentito" id="consentito">ACCESSO CONSENTITO</p>
+        <div class="actions-row"><a class="btn btn--ghost btn--piccolo" href="{{ next_url }}">Entra subito</a></div>
+
+    {% else %}
+        {% if esito == 'negato' %}
+        <div class="negato" role="alert">
+            <strong>ACCESSO NEGATO</strong>
+            <p>Tentativo {{ tentativi }} registrato.
+                <b>{% if tentativi == 1 %}Sappiamo che sei lì.{% elif tentativi == 2 %}Allontanati dal terminale. Non te lo chiederemo una terza volta.{% else %}Qualcosa, negli abissi, ora conosce il tuo nome. E sta risalendo.{% endif %}</b></p>
+        </div>
+        {% else %}
+        {% call riga(0) %}Connessione all'archivio stabilita.{% endcall %}
+        {% call riga(1) %}Area richiesta: <b>{{ next_url }}</b>{% endcall %}
+        {% call riga(2) %}Riservata a chi conduce. Identità non verificata.{% endcall %}
+        {% endif %}
+        {% if esito == 'senza_password' %}
+        <div role="alert">
+            {% call riga(3) %}<b>Nessuna password impostata.</b> Chiudi l'app, esegui <b>python imposta_password.py</b> e riprova.{% endcall %}
+        </div>
+        {% endif %}
+        <form method="post" action="{{ url_for('sblocca_modalita') }}">
+            <input type="hidden" name="next" value="{{ next_url }}">
+            <div class="terminale__richiesta">
+                <label for="password">master@registro password:</label>
+                <input type="password" id="password" name="password" autocomplete="current-password" autofocus required>
+                <span class="terminale__cursore" id="cursore" hidden></span>
+            </div>
+            <div class="actions-row">
+                <button type="submit" class="btn">Accedi</button>
+                <a href="{{ url_for('home') }}" class="btn btn--ghost">Annulla</a>
+            </div>
+        </form>
+    {% endif %}
+    </div>
+</section>
+
+<script>
+(function () {
+{% if esito == 'consentito' %}
+    sessionStorage.setItem("sbloccato", "1");
+    var pista = document.getElementById("pista"), quanto = document.getElementById("quanto");
+    var fretta = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var DURATA = fretta ? 1 : 2100, SOSTA = fretta ? 500 : 650, partito = false;
+
+    function entra() {
+        if (partito) return;
+        partito = true;
+        location.replace({{ next_url | tojson }});
+    }
+    // A scatti, come un vero caricamento; un clic o un tasto lo saltano
+    var tappe = [0, 9, 23, 31, 48, 56, 74, 81, 93, 100], passo = 0;
+    var giro = setInterval(function () {
+        passo += 1;
+        var ora = tappe[passo];
+        pista.style.setProperty("--fatto", ora + "%");
+        pista.setAttribute("aria-valuenow", ora);
+        quanto.textContent = ora + "%";
+        if (ora < 100) return;
+        clearInterval(giro);
+        document.getElementById("consentito").classList.add("consentito--acceso");
+        setTimeout(entra, SOSTA);
+    }, DURATA / (tappe.length - 1));
+    document.addEventListener("keydown", entra);
+    document.getElementById("schermo").addEventListener("click", entra);
+{% else %}
+    // Un cursore pieno che segue i pallini, al posto di quello sottile del browser
+    var campo = document.getElementById("password"), cursore = document.getElementById("cursore");
+    function segui() { campo.style.width = "calc(" + campo.value.length + "ch + 10px)"; }
+    campo.classList.add("con-cursore");
+    campo.addEventListener("input", segui);
+    campo.addEventListener("focus", function () { cursore.hidden = false; });
+    campo.addEventListener("blur", function () { cursore.hidden = true; });
+    cursore.hidden = document.activeElement !== campo;
+    segui();
+    document.getElementById("schermo").addEventListener("click", function (e) {
+        if (!e.target.closest("a, button")) campo.focus();
+    });
+{% endif %}
+})();
+</script>
 {% endblock %}

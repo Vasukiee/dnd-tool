@@ -169,7 +169,8 @@ python3 aggiorna_sessione.py
   gli eventi di una sessione; eliminare un episodio non elimina i suoi eventi.
 - **Modalità giocatrice**: la dashboard ha un toggle che nasconde NPC, location
   e quest non ancora sbloccate — utile se la giocatrice può vedere lo schermo.
-  Imposta la password master con `python3 imposta_password.py`.
+  Imposta la password master con `python3 imposta_password.py`. Il caricamento dopo
+  la password è solo scenico: un clic o un tasto qualsiasi lo saltano.
 - **Colori**: la voce *Colori* in alto a destra offre tre temi pronti (Terminale,
   Abisso, Originium) e la scelta di ogni singolo colore, compreso il *Segnale*: la
   barretta che indica cosa è in corso. Un tema sostituisce i colori scelti a mano.
