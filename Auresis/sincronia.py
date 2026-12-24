@@ -231,7 +231,7 @@ def copia_campagna(online, destinazione, schema, leggi_tabella=_leggi_tabella):
 
 
 def _togli_file(percorso, soltanto=False):
-    for p in [percorso] if soltanto else [percorso, percorso + "-wal", percorso + "-shm"]:
+    for p in [percorso] if soltanto else [percorso + c for c in ("", "-wal", "-shm", "-journal")]:
         if os.path.exists(p):
             os.remove(p)
 

@@ -124,10 +124,14 @@ def _conserva_copia(s):
     try:
         a = sqlite3.connect(tenuta)
         da.backup(a)
-    finally:
-        da.close()
+        a.close()
+    except Exception:
         if a is not None:
             a.close()
+        s._togli_file(tenuta)  # a metà sembrerebbe buona
+        raise
+    finally:
+        da.close()
     print(f"Ho conservato la partita del PC in {tenuta}")
 
 

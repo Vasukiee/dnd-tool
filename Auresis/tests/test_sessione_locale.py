@@ -185,6 +185,22 @@ def test_se_non_si_puo_conservare_la_partita_la_copia_resta(avvio, pc, online, m
     assert avvio.copie == 1 and _messe_da_parte(tmp_path) == [[1, 2]]
 
 
+def test_copia_messa_da_parte_a_meta_non_resta(avvio, pc, online, monkeypatch, tmp_path, capsys):
+    """Il disco si riempie mentre si conserva: un file incompleto sembrerebbe buono."""
+    online.sql("DELETE FROM cronologie_indagine WHERE id = 1")
+    db.sblocca_nodo(2, True, 1)
+
+    class Pieno(sqlite3.Connection):
+        def backup(self, a, **_):
+            a.execute("CREATE TABLE a_meta (x)")
+            raise sqlite3.OperationalError("database or disk is full")
+    monkeypatch.setattr(sessione_locale, "_conserva_copia", lambda s, vera=sessione_locale._conserva_copia: (
+        monkeypatch.setattr(s, "apri_copia", lambda p: sqlite3.connect(p, factory=Pieno)), vera(s)))
+    avvio()
+    assert avvio.copie == 0 and "disco del PC è pieno" in capsys.readouterr().out
+    assert not glob.glob(str(tmp_path / "non-inviata-*"))
+
+
 def test_senza_nessuna_copia_l_errore_e_leggibile(avvio, pc, online, monkeypatch, tmp_path):
     monkeypatch.setattr(sessione_locale, "COPIA", str(tmp_path / "mai-fatta.db"))
 
