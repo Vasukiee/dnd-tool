@@ -24,8 +24,38 @@
         if (!ctx) {
             var AC = window.AudioContext || window.webkitAudioContext;
             ctx = new AC();
+            uscita = ctx.createGain();
+            uscita.gain.value = attenua.a;
+            uscita.connect(ctx.destination);
         }
         return ctx;
+    }
+
+    // ── Musica più bassa mentre suona un effetto della soundboard ────────────
+    // È un moltiplicatore a parte: il volume del brano resta quello scelto, quindi
+    // slider, dissolvenze e cambi di brano non si accorgono dell'abbassamento.
+    // I brani file passano tutti da `uscita`; quelli YouTube leggono attenuazione().
+    var ABBASSATA = 0.4, DISCESA = 0.2, RISALITA = 0.5; // livello e durate (s)
+    var uscita = null;
+    var attenua = { da: 1, a: 1, inizio: 0, durata: 0 };
+
+    function attenuazione() {
+        var fatto = attenua.durata ? (performance.now() / 1000 - attenua.inizio) / attenua.durata : 1;
+        return fatto >= 1 ? attenua.a : attenua.da + (attenua.a - attenua.da) * fatto;
+    }
+
+    function abbassa(si) {
+        var bersaglio = si ? ABBASSATA : 1;
+        if (bersaglio === attenua.a) return;
+        attenua = {
+            da: attenuazione(), a: bersaglio,
+            inizio: performance.now() / 1000, durata: si ? DISCESA : RISALITA,
+        };
+        if (!ctx) return;
+        var ora = ctx.currentTime;
+        uscita.gain.cancelScheduledValues(ora);
+        uscita.gain.setValueAtTime(attenua.da, ora);
+        uscita.gain.linearRampToValueAtTime(attenua.a, ora + attenua.durata);
     }
 
     // ── Download + decodifica, con una piccola cache (i buffer decodificati
@@ -129,7 +159,7 @@
         this.loopFinale = opzioni.loopFinale !== false;
         this.onFine = opzioni.onFine || null;
         this.gain = contesto().createGain();
-        this.gain.connect(contesto().destination);
+        this.gain.connect(uscita);
         this._volume = opzioni.volume == null ? 0.3 : opzioni.volume;
         this.gain.gain.value = this._volume;
         this.sorgente = null;
@@ -405,6 +435,8 @@
 
     window.MusicaPlayer = {
         contesto: contesto,
+        abbassa: abbassa,
+        attenuazione: attenuazione,
         carica: carica,
         precarica: precarica,
         picchi: picchi,
