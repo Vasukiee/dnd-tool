@@ -93,6 +93,13 @@ CREATE TABLE IF NOT EXISTS eventi (
     FOREIGN KEY (location_id) REFERENCES locations(id)
 );
 
+-- RITROVAMENTI: oggetti trovati dal gruppo. Sessione e luogo sono quelli dell'evento
+CREATE TABLE IF NOT EXISTS ritrovamenti (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nome TEXT NOT NULL,
+    evento_id INTEGER NOT NULL REFERENCES eventi(id)
+);
+
 -- STATO DEI PERSONAGGI (una riga per personaggio giocante)
 CREATE TABLE IF NOT EXISTS pg_stato (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -155,6 +162,7 @@ CREATE INDEX IF NOT EXISTS idx_npc_stato ON npc(stato);
 CREATE INDEX IF NOT EXISTS idx_quest_stato ON quest(stato);
 CREATE INDEX IF NOT EXISTS idx_quest_location ON quest(location_id);
 CREATE INDEX IF NOT EXISTS idx_eventi_sessione ON eventi(sessione);
+CREATE INDEX IF NOT EXISTS idx_ritrovamenti_evento ON ritrovamenti(evento_id);
 
 -- ============================================================
 -- YOUTUBE

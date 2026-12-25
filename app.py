@@ -552,7 +552,7 @@ def _episodio_scelto(valore):
 
 def _torna_in_cronaca(episodio_id=None):
     """Riapre l'episodio su cui si stava lavorando (0: gli eventi senza episodio)."""
-    return redirect(url_for("lista_eventi", aperto=episodio_id or 0, _anchor=f"episodio-{episodio_id or 0}"))
+    return redirect(url_for("lista_eventi", aperto=episodio_id or 0))
 
 
 @app.route("/eventi")
@@ -560,11 +560,20 @@ def lista_eventi():
     eventi, episodi = db.get_all_eventi(), db.get_all_episodi()
     if request.args.get("vista") in _VISTE_CRONACA:
         session["cronaca"] = request.args["vista"]
-    vista = session.get("cronaca") or ("episodi" if episodi else "sessioni")
-    gruppi = cronaca.per_episodi(eventi, episodi) if vista == "episodi" else cronaca.per_sessioni(eventi)
-    return render_template("eventi_lista.html", active="eventi", vista=vista, gruppi=gruppi, episodi=episodi,
-                           aperto=_int_or_none(request.args.get("aperto")),
-                           prossimo=episodi[0]["numero"] + 1 if episodi else 1,
+    vista = session.get("cronaca", "episodi") if episodi else "sessioni"
+    archivio = cronaca.per_episodi(eventi, episodi)
+    scelto = None
+    if vista == "episodi":      # quello su cui si lavorava, o il più recente
+        aperto = _int_or_none(request.args.get("aperto"))
+        scelto = next((g for g in archivio if (g["id"] or 0) == aperto), archivio[0])
+        eventi = [e for e in eventi if e["episodio_id"] == scelto["id"]]
+    sessioni = cronaca.per_sessioni(eventi)
+    sigle = cronaca.sigle(sessioni)
+    return render_template("eventi_lista.html", active="eventi", archivio=archivio, scelto=scelto, episodi=episodi,
+                           sessioni=sessioni, sigle=sigle,
+                           ritrovamenti=[r for r in db.get_all_ritrovamenti() if r["evento_id"] in sigle], quanti=len(eventi),
+                           ultima=max((e["data_inserimento"] or "" for e in eventi), default=""),
+                           prossimo=episodi[0]["numero"] + 1 if episodi else 1, data_breve=cronaca.data_breve,
                            copioni_aperti={s["codice"] for s in _copioni_visibili()}, codice=copioni.codice)
 
 
@@ -639,19 +648,20 @@ def sposta_sessione():
     return redirect(url_for("lista_eventi"))
 
 
-def _salva_episodio(salva, messaggio):
+def _salva_episodio(salva, messaggio, episodio_id=None):
+    """salva(numero, titolo) restituisce l'id di un episodio nuovo; per uno che c'è già serve episodio_id."""
     numero = _numero(request.form.get("numero"))
     if numero is None:
         flash("Il numero dell'episodio deve essere da 1 in su.")
     else:
         try:
-            salva(numero, request.form.get("titolo", "").strip())
+            episodio_id = salva(numero, request.form.get("titolo", "").strip()) or episodio_id
             flash(messaggio)
         except db.NumeroOccupato:
             flash(f"C'è già un episodio {numero}.")
         except copioni.NumeroNonValido as errore:
             flash(f"L'episodio non ha cambiato numero. {errore}")
-    return redirect(url_for("lista_eventi"))
+    return redirect(url_for("lista_eventi", aperto=episodio_id))
 
 
 @app.route("/episodi/nuovo", methods=["POST"])
@@ -674,7 +684,7 @@ def modifica_episodio(episodio_id):
             raise
         for vecchio, nuovo in spostati.items():
             db.rinumera_sessione_copione(vecchio, nuovo)
-    return _salva_episodio(salva, "Episodio aggiornato.")
+    return _salva_episodio(salva, "Episodio aggiornato.", episodio_id)
 
 
 @app.route("/episodi/<int:episodio_id>/elimina", methods=["POST"])
@@ -693,6 +703,37 @@ def elimina_evento(evento_id):
     except db.EliminazioneBloccata as e:
         flash(str(e))
     return _torna_in_cronaca(evento.get("episodio_id"))
+
+
+def _salva_ritrovamento(salva, messaggio):
+    """Legge il modulo e chiama salva(nome, evento_id)."""
+    nome = request.form.get("nome", "").strip()
+    evento = db.get_evento(_int_or_none(request.form.get("evento_id")))
+    if not nome or evento is None:
+        flash("Servono il nome dell'oggetto e l'evento in cui è stato trovato.")
+        return redirect(url_for("lista_eventi"))
+    salva(nome, evento["id"])
+    flash(messaggio)
+    return _torna_in_cronaca(evento["episodio_id"])
+
+
+@app.route("/ritrovamenti/nuovo", methods=["POST"])
+def nuovo_ritrovamento():
+    return _salva_ritrovamento(db.add_ritrovamento, "Ritrovamento aggiunto.")
+
+
+@app.route("/ritrovamenti/<int:ritrovamento_id>/modifica", methods=["POST"])
+def modifica_ritrovamento(ritrovamento_id):
+    return _salva_ritrovamento(lambda *campi: db.aggiorna_ritrovamento(ritrovamento_id, *campi),
+                               "Ritrovamento aggiornato.")
+
+
+@app.route("/ritrovamenti/<int:ritrovamento_id>/elimina", methods=["POST"])
+def elimina_ritrovamento(ritrovamento_id):
+    trovato = next((r for r in db.get_all_ritrovamenti() if r["id"] == ritrovamento_id), {})
+    db.elimina_ritrovamento(ritrovamento_id)
+    flash("Ritrovamento eliminato.")
+    return _torna_in_cronaca(trovato.get("episodio_id"))
 
 
 # --- FATTI ACCERTATI ---

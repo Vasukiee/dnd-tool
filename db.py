@@ -83,7 +83,9 @@ _FK_DIPENDENZE: dict[str, list[tuple[str, str, str, str]]] = {
         ("quest_npc",    "quest_id", "collegamento a personaggio", "collegamenti a personaggi"),
         ("tracce_audio", "quest_id", "traccia audio",              "tracce audio"),
     ],
-    "eventi":         [],
+    "eventi": [
+        ("ritrovamenti", "evento_id", "ritrovamento", "ritrovamenti"),
+    ],
     "fatti_accertati": [],
 }
 
@@ -262,6 +264,30 @@ def sposta_sessione(da_episodio, da_sessione, episodio_id, sessione):
     """Sposta tutti gli eventi di una sessione; restituisce quanti."""
     return _scrivi("UPDATE eventi SET episodio_id = ?, sessione = ? WHERE episodio_id IS ? AND sessione = ?",
                    (episodio_id, sessione, da_episodio, da_sessione)).rowcount
+
+
+# --- RITROVAMENTI ---
+
+def get_all_ritrovamenti():
+    """Dal più recente, con il luogo e l'episodio dell'evento in cui sono stati trovati."""
+    return _leggi(f"""SELECT ritrovamenti.*, eventi.episodio_id, locations.nome AS location_nome
+                      FROM ritrovamenti
+                               JOIN eventi ON ritrovamenti.evento_id = eventi.id
+                               LEFT JOIN locations ON eventi.location_id = locations.id
+                               LEFT JOIN episodi ON eventi.episodio_id = episodi.id
+                      {_ORDINE_EVENTI}, ritrovamenti.id DESC""")
+
+
+def add_ritrovamento(nome, evento_id):
+    return _scrivi("INSERT INTO ritrovamenti (nome, evento_id) VALUES (?, ?)", (nome, evento_id)).lastrowid
+
+
+def aggiorna_ritrovamento(ritrovamento_id, nome, evento_id):
+    _scrivi("UPDATE ritrovamenti SET nome = ?, evento_id = ? WHERE id = ?", (nome, evento_id, ritrovamento_id))
+
+
+def elimina_ritrovamento(ritrovamento_id):
+    _scrivi("DELETE FROM ritrovamenti WHERE id = ?", (ritrovamento_id,))
 
 
 # --- EPISODI ---

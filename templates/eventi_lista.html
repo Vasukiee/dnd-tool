@@ -2,46 +2,51 @@
 {% block title %}Cronaca — Il Registro{% endblock %}
 {% block content %}
 
-{# Una sessione: il numero a sinistra, i suoi eventi a destra #}
-{% macro sessione(s, con_episodio) %}
-<section class="timeline-item">
-    <h3 class="timeline-item__session">Sessione {{ s.sessione }}
-        {% if con_episodio and s.episodio_numero %}<small>Episodio {{ s.episodio_numero }}{% if s.episodio_titolo %}: {{ s.episodio_titolo }}{% endif %}</small>{% endif %}
-    </h3>
-    <div class="timeline-item__eventi">
-        {% for e in s.eventi %}
-        <article class="timeline-item__body">
-            <p>{{ e.riassunto }}</p>
-            {% if e.location_nome %}<p class="timeline-item__luogo">A {{ e.location_nome }}</p>{% endif %}
-            {% if e.conseguenze_attive %}<p class="timeline-item__consequence">{{ e.conseguenze_attive }}</p>{% endif %}
-            <div class="timeline-item__azioni">
-                <a class="btn btn--ghost btn--piccolo" href="{{ url_for('modifica_evento', evento_id=e.id) }}">Modifica</a>
-                <form method="POST" action="{{ url_for('elimina_evento', evento_id=e.id) }}" onsubmit="return confirm('Eliminare questo evento dalla cronaca?');">
-                    <button type="submit" class="btn btn--danger btn--piccolo">Elimina</button>
-                </form>
+{# Una sessione: gli eventi arrivano dal più recente, il verbale li racconta dal primo #}
+{% macro verbale(s) %}
+<section class="verbale">
+    <header class="verbale__testa">
+        <b>{{ sigle[s.eventi[0].id][0] }}</b>
+        <h3>Sessione {{ s.sessione }}{% if not scelto and s.episodio_numero %}<small>{{ s.episodio_titolo or 'Episodio %s' % s.episodio_numero }}</small>{% endif %}</h3>
+        <time title="Registrata il">{{ data_breve(s.eventi[-1].data_inserimento) }}</time>
+    </header>
+    <ol>
+        {% for e in s.eventi | reverse %}
+        <li id="evento-{{ e.id }}">
+            <span class="verbale__lettera">{{ sigle[e.id][1] }}</span>
+            <div class="verbale__voce">
+                <p>{{ e.riassunto }}</p>
+                {% if e.location_nome %}<p class="verbale__luogo">{{ e.location_nome }}</p>{% endif %}
+                {% if e.conseguenze_attive %}<p class="verbale__conseguenza">{{ e.conseguenze_attive }}</p>{% endif %}
+                <div class="actions-row">
+                    <a class="btn btn--ghost btn--piccolo" href="{{ url_for('modifica_evento', evento_id=e.id) }}">Modifica</a>
+                    <form method="POST" action="{{ url_for('elimina_evento', evento_id=e.id) }}" onsubmit="return confirm('Eliminare questo evento dalla cronaca?');">
+                        <button type="submit" class="btn btn--danger btn--piccolo">Elimina</button>
+                    </form>
+                </div>
             </div>
-        </article>
+        </li>
         {% endfor %}
-        <div class="actions-row">
-            <a class="btn btn--ghost btn--piccolo" href="{{ url_for('nuovo_evento', episodio_id=s.episodio_id or '', sessione=s.sessione) }}">+ Evento</a>
-            {% set copione = codice(s.episodio_numero, s.sessione) if s.sessione < 1000 %}
-            {% if copione in copioni_aperti %}<a class="btn btn--ghost btn--piccolo" href="{{ url_for('copioni_dettaglio', codice=copione) }}">Copione</a>{% endif %}
-            <details class="numero">
-                <summary class="btn btn--ghost btn--piccolo">Sposta sessione</summary>
-                <form method="post" action="{{ url_for('sposta_sessione') }}">
-                    <input type="hidden" name="da_episodio" value="{{ s.episodio_id }}">
-                    <input type="hidden" name="da_sessione" value="{{ s.sessione }}">
-                    <label>Episodio
-                        <select name="episodio_id" class="form-input form-input--largo">
-                            <option value="">— nessuno —</option>
-                            {% for ep in episodi %}<option value="{{ ep.id }}" {% if ep.id == s.episodio_id %}selected{% endif %}>{{ ep.numero }}{% if ep.titolo %}: {{ ep.titolo }}{% endif %}</option>{% endfor %}
-                        </select>
-                    </label>
-                    <label>Sessione <input type="number" name="sessione" class="form-input" min="1" max="9999" required value="{{ s.sessione }}"></label>
-                    <button type="submit" class="btn btn--piccolo">Salva</button>
-                </form>
-            </details>
-        </div>
+    </ol>
+    <div class="actions-row">
+        <a class="btn btn--ghost btn--piccolo" href="{{ url_for('nuovo_evento', episodio_id=s.episodio_id or '', sessione=s.sessione) }}">+ Evento</a>
+        {% set copione = codice(s.episodio_numero, s.sessione) if s.sessione < 1000 %}
+        {% if copione in copioni_aperti %}<a class="btn btn--ghost btn--piccolo" href="{{ url_for('copioni_dettaglio', codice=copione) }}">Copione</a>{% endif %}
+        <details class="numero">
+            <summary class="btn btn--ghost btn--piccolo">Sposta sessione</summary>
+            <form method="post" action="{{ url_for('sposta_sessione') }}">
+                <input type="hidden" name="da_episodio" value="{{ s.episodio_id }}">
+                <input type="hidden" name="da_sessione" value="{{ s.sessione }}">
+                <label>Episodio
+                    <select name="episodio_id" class="form-input form-input--largo">
+                        <option value="">— nessuno —</option>
+                        {% for ep in episodi %}<option value="{{ ep.id }}" {% if ep.id == s.episodio_id %}selected{% endif %}>{{ ep.numero }}{% if ep.titolo %}: {{ ep.titolo }}{% endif %}</option>{% endfor %}
+                    </select>
+                </label>
+                <label>Sessione <input type="number" name="sessione" class="form-input" min="1" max="9999" required value="{{ s.sessione }}"></label>
+                <button type="submit" class="btn btn--piccolo">Salva</button>
+            </form>
+        </details>
     </div>
 </section>
 {% endmacro %}
@@ -54,65 +59,119 @@
 </form>
 {% endmacro %}
 
+{% macro modulo_ritrovamento(azione, nome, evento_id) %}
+<form method="post" action="{{ azione }}">
+    <label>Oggetto <input type="text" name="nome" class="form-input" maxlength="120" required value="{{ nome }}"></label>
+    <label>Trovato in
+        <select name="evento_id" class="form-input">
+            {% for s in sessioni %}{% for e in s.eventi %}<option value="{{ e.id }}" {% if e.id == evento_id %}selected{% endif %}>{{ sigle[e.id] | join(' ') }}: {{ e.riassunto | truncate(60) }}</option>{% endfor %}{% endfor %}
+        </select>
+    </label>
+    <button type="submit" class="btn btn--piccolo">Salva</button>
+</form>
+{% endmacro %}
+
 <div class="page-header">
     <p class="page-eyebrow">Episodi e sessioni</p>
     <h1 class="page-title">Cronaca</h1>
     <div class="page-header__azioni">
+        <details class="numero">
+            <summary class="btn btn--ghost">+ Nuovo episodio</summary>
+            {{ modulo_episodio(url_for('nuovo_episodio'), prossimo, '') }}
+        </details>
         <a class="btn" href="{{ url_for('nuovo_evento') }}">+ Registra evento</a>
     </div>
 </div>
 
-<div class="cronaca-barra">
-    <nav class="filtri-categoria" aria-label="Raggruppa la cronaca">
-        {% for chiave, nome in [('episodi', 'Per episodi'), ('sessioni', 'Per sessioni')] %}
-        <a class="filtro-pill {% if vista == chiave %}filtro-pill--attivo{% endif %}" href="{{ url_for('lista_eventi', vista=chiave) }}"{% if vista == chiave %} aria-current="page"{% endif %}>{{ nome }}</a>
-        {% endfor %}
-    </nav>
-    <details class="numero">
-        <summary class="btn btn--ghost btn--piccolo">+ Nuovo episodio</summary>
-        {{ modulo_episodio(url_for('nuovo_episodio'), prossimo, '') }}
-    </details>
-</div>
-
-{% if not gruppi %}
+{% if not archivio %}
 <div class="empty-state">
     <p class="empty-state__title">La cronaca è vuota.</p>
     <p>Crea un episodio e registra il primo evento dopo la tua prossima sessione di gioco.</p>
 </div>
-{% elif vista == 'episodi' %}
-{% for g in gruppi %}
-{# aperto quello su cui si lavorava, o il più recente #}
-<details class="episodio" id="episodio-{{ g.id or 0 }}" {% if (g.id or 0) == aperto or (loop.first and aperto is none) %}open{% endif %} data-lettera="{{ g.numero }}">
-    <summary class="episodio__testa">
-        <span class="episodio__numero">{{ 'Episodio %s' % g.numero if g.id else 'Senza episodio' }}</span>
-        {% if g.titolo %}<span class="episodio__titolo">{{ g.titolo }}</span>{% endif %}
-        <span class="episodio__conto">{{ g.sessioni | length }} {{ 'sessione' if g.sessioni | length == 1 else 'sessioni' }}, {{ g.quanti }} {{ 'evento' if g.quanti == 1 else 'eventi' }}</span>
-    </summary>
-    <div class="episodio__corpo">
-        {% if g.id %}
-        <div class="actions-row">
-            <a class="btn btn--ghost btn--piccolo" href="{{ url_for('nuovo_evento', episodio_id=g.id, sessione=g.sessioni[0].sessione if g.sessioni else 1) }}">+ Evento</a>
+{% else %}
+<div class="rapporto {% if not episodi %}rapporto--solo{% endif %}">
+    {% if episodi %}
+    <nav class="archivio" aria-label="Episodi">
+        {% for g in archivio %}
+        <a href="{{ url_for('lista_eventi', vista='episodi', aperto=g.id or 0) }}"{% if scelto and scelto.id == g.id %} aria-current="page"{% endif %}>
+            {% if g.id %}<b>{{ '%02d' % g.numero }}</b>{% endif %}
+            <span>{{ g.titolo or ('Episodio %s' % g.numero if g.id else 'Senza episodio') }}<small>{{ g.sessioni | length }} {{ 'sessione' if g.sessioni | length == 1 else 'sessioni' }}</small></span>
+        </a>
+        {% endfor %}
+        <a href="{{ url_for('lista_eventi', vista='sessioni') }}"{% if not scelto %} aria-current="page"{% endif %}><span>Tutte le sessioni</span></a>
+    </nav>
+    {% endif %}
+    <div>
+        <section class="copertina">
+            <div class="copertina__testa">
+                <p>Rapporto post-operazione</p>
+                {# in corso è l'episodio con il numero più alto #}
+                {% set in_corso = scelto and scelto.id and scelto.id == episodi[0].id %}
+                <strong class="copertina__stato {% if in_corso %}copertina__stato--ora{% endif %}">{{ 'Registro completo' if not scelto else 'Da assegnare' if not scelto.id else 'In corso' if in_corso else 'Archiviato' }}</strong>
+            </div>
+            <h2>{{ 'Tutte le sessioni' if not scelto else scelto.titolo or ('Episodio %s' % scelto.numero if scelto.id else 'Senza episodio') }}</h2>
+            <dl>
+                <div><dt>{{ 'Episodio' if scelto else 'Episodi' }}</dt><dd>{{ '%02d' % (scelto.numero if scelto else episodi | length) if not scelto or scelto.id else '—' }}</dd></div>
+                <div><dt>Sessioni</dt><dd>{{ '%02d' % sessioni | length }}</dd></div>
+                <div><dt>Eventi</dt><dd>{{ '%02d' % quanti }}</dd></div>
+                <div><dt>Ultima voce</dt><dd>{{ data_breve(ultima) or '—' }}</dd></div>
+            </dl>
+        </section>
+        {% if scelto and scelto.id %}
+        <div class="actions-row rapporto__azioni">
+            <a class="btn btn--ghost btn--piccolo" href="{{ url_for('nuovo_evento', episodio_id=scelto.id, sessione=sessioni[0].sessione if sessioni else 1) }}">+ Evento</a>
             <details class="numero">
                 <summary class="btn btn--ghost btn--piccolo">Numero e titolo</summary>
-                {{ modulo_episodio(url_for('modifica_episodio', episodio_id=g.id), g.numero, g.titolo) }}
+                {{ modulo_episodio(url_for('modifica_episodio', episodio_id=scelto.id), scelto.numero, scelto.titolo) }}
             </details>
-            <form method="post" action="{{ url_for('elimina_episodio', episodio_id=g.id) }}" onsubmit="return confirm('Eliminare questo episodio? I suoi eventi restano in cronaca, senza episodio.');">
+            <form method="post" action="{{ url_for('elimina_episodio', episodio_id=scelto.id) }}" onsubmit="return confirm('Eliminare questo episodio? I suoi eventi restano in cronaca, senza episodio.');">
                 <button type="submit" class="btn btn--danger btn--piccolo">Elimina episodio</button>
             </form>
         </div>
-        {% elif episodi %}
+        {% elif scelto %}
         <p class="tenue">Con «Sposta sessione» puoi assegnare questi eventi a un episodio, una sessione alla volta.</p>
         {% endif %}
-        {% if g.sessioni %}
-        <div class="timeline">{% for s in g.sessioni %}{{ sessione(s, False) }}{% endfor %}</div>
+        {% if sessioni %}
+        <div class="rapporto__fogli">
+            <div class="verbali">{% for s in sessioni %}{{ verbale(s) }}{% endfor %}</div>
+            <aside class="ritrovamenti">
+                <h3>Ritrovamenti <b>{{ ritrovamenti | length }}</b></h3>
+                {% if ritrovamenti %}
+                <ul>
+                    {% for r in ritrovamenti %}
+                    <li>
+                        <a href="#evento-{{ r.evento_id }}"><strong>{{ r.nome }}</strong><b>{{ sigle[r.evento_id] | join(' ') }}</b>{% if r.location_nome %}<span>{{ r.location_nome }}</span>{% endif %}</a>
+                        <details class="numero">
+                            <summary aria-label="Modifica {{ r.nome }}">Modifica</summary>
+                            {{ modulo_ritrovamento(url_for('modifica_ritrovamento', ritrovamento_id=r.id), r.nome, r.evento_id) }}
+                            <form method="post" action="{{ url_for('elimina_ritrovamento', ritrovamento_id=r.id) }}" onsubmit="return confirm('Eliminare questo ritrovamento?');">
+                                <button type="submit" class="btn btn--danger btn--piccolo">Elimina</button>
+                            </form>
+                        </details>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="tenue">Ancora nessun oggetto.</p>
+                {% endif %}
+                <details class="numero">
+                    <summary class="btn btn--ghost btn--piccolo">+ Ritrovamento</summary>
+                    {{ modulo_ritrovamento(url_for('nuovo_ritrovamento'), '', sessioni[0].eventi[0].id) }}
+                </details>
+            </aside>
+        </div>
         {% else %}
         <p class="tenue">Ancora nessun evento.</p>
         {% endif %}
     </div>
-</details>
-{% endfor %}
-{% else %}
-<div class="timeline timeline--larga">{% for s in gruppi %}{{ sessione(s, True) }}{% endfor %}</div>
+</div>
+<script>
+/* sullo schermo stretto l'archivio scorre di lato: porta in vista la voce accesa */
+(function () {
+    var archivio = document.querySelector(".archivio"), voce = archivio && archivio.querySelector("[aria-current]");
+    if (voce) archivio.scrollLeft = voce.offsetLeft - archivio.offsetLeft - (archivio.clientWidth - voce.offsetWidth) / 2;
+})();
+</script>
 {% endif %}
 
 {% endblock %}

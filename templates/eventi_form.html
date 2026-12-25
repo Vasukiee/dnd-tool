@@ -46,7 +46,7 @@
 
     <div class="actions-row">
         <button type="submit" class="btn">{{ 'Registra' if nuovo else 'Salva' }}</button>
-        <a class="btn btn--ghost" href="{{ url_for('lista_eventi') }}">Annulla</a>
+        <a class="btn btn--ghost" href="{{ url_for('lista_eventi', aperto=evento.episodio_id or 0) }}">Annulla</a>
     </div>
 </form>
 
