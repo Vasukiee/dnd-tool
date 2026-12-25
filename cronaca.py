@@ -25,6 +25,17 @@ def per_sessioni(eventi):
     return gruppi
 
 
+def sigle(sessioni):
+    """{id evento: (sessione, lettera)}, per esempio ("03-2", "B"): la lettera segue
+    l'ordine di gioco e si raddoppia dopo la Z."""
+    risultato = {}
+    for s in sessioni:
+        numero = f"{s['episodio_numero']:02d}-{s['sessione']}" if s["episodio_numero"] else str(s["sessione"])
+        for i, evento in enumerate(reversed(s["eventi"])):
+            risultato[evento["id"]] = (numero, chr(ord("A") + i % 26) * (i // 26 + 1))
+    return risultato
+
+
 def per_episodi(eventi, episodi):
     """[{id, numero, titolo, sessioni, quanti}] con gli episodi ancora vuoti; in
     fondo, se serve, un gruppo con id None per gli eventi senza episodio."""

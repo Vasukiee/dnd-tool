@@ -494,7 +494,8 @@ a.related-item:hover::before, .related-item:has(.related-item__link:hover)::befo
 .copertina dt { font-size: 0.9rem; }
 .copertina dd { margin: 0; font: 700 1.7rem/1.05 var(--font-display); font-stretch: 70%; font-variant-numeric: tabular-nums; }
 .rapporto__azioni { margin-top: 14px; }
-.verbali { display: grid; gap: 24px; margin-top: 24px; }
+.rapporto__fogli { display: grid; grid-template-columns: minmax(0, 1fr) 270px; align-items: start; gap: 24px; margin-top: 24px; }
+.verbali { display: grid; gap: 24px; }
 .verbale { min-width: 0; background: var(--vetro); box-shadow: var(--ombra); }
 .verbale__testa { display: flex; align-items: center; background: color-mix(in srgb, var(--bone) 14%, transparent); }
 .verbale__testa b { align-self: stretch; padding: 5px 26px 7px 14px; font: 700 1.75rem/1 var(--font-display); font-stretch: 66%; color: var(--su-pieno); background: var(--pieno); clip-path: polygon(0 0, 100% 0, calc(100% - 13px) 100%, 0 100%); }
@@ -510,11 +511,39 @@ a.related-item:hover::before, .related-item:has(.related-item__link:hover)::befo
 .verbale .verbale__luogo { margin-top: 3px; color: var(--bone-dim); }
 .verbale .verbale__conseguenza { max-width: none; margin-top: 9px; padding: 7px 12px 8px; background: linear-gradient(90deg, color-mix(in srgb, var(--segnale) 48%, transparent), color-mix(in srgb, var(--segnale) 10%, transparent)); box-shadow: inset 4px 0 0 var(--segnale); }
 .verbale__voce .actions-row { margin-top: 11px; }
+.verbale li { scroll-margin: 30vh; }
+.verbale li:target { animation: evento-trovato 1.8s; }
+@keyframes evento-trovato { 0%, 50% { background-color: color-mix(in srgb, var(--segnale) 45%, transparent); } }
+/* gli oggetti trovati: un clic porta all'evento */
+.ritrovamenti { position: sticky; top: 0; max-height: calc(100dvh - 80px); overflow-y: auto; scrollbar-width: thin; background: var(--trama) right bottom no-repeat, var(--vetro); box-shadow: var(--ombra), inset 0 5px 0 var(--segnale); }
+.ritrovamenti h3 { display: flex; justify-content: space-between; align-items: center; margin: 0; padding: 14px 16px 8px; font: 600 1.15rem var(--font-display); }
+.ritrovamenti h3 b { font-size: 1.9rem; line-height: 1; color: var(--segnale); }
+.ritrovamenti ul { margin: 0; padding: 0; list-style: none; }
+.ritrovamenti li { position: relative; border-top: 1px solid color-mix(in srgb, var(--bone) 17%, transparent); }
+.ritrovamenti li a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 10px 16px 34px; color: var(--bone); }
+.ritrovamenti li a:hover { text-decoration: none; background: color-mix(in srgb, var(--bone) 9%, transparent); }
+.ritrovamenti strong { font: 600 1.12rem/1.25 var(--font-display); overflow-wrap: anywhere; }
+.ritrovamenti li b { font: 600 1rem/1.4 var(--font-display); color: var(--gold-bright); }
+.ritrovamenti li span { grid-column: 1 / -1; font-size: 0.92rem; color: var(--bone-dim); }
+.ritrovamenti li summary { position: absolute; left: 0; bottom: 0; padding: 4px 16px 9px; font-size: 0.88rem; color: var(--gold-bright); cursor: pointer; }
+.ritrovamenti li summary:hover { text-decoration: underline; }
+.ritrovamenti li:has([open]) a { padding-bottom: 10px; }
+.ritrovamenti .numero { display: block; padding: 0; }
+.ritrovamenti .numero[open] { padding: 4px 16px 14px; }
+.ritrovamenti > .numero { padding: 12px 16px 16px; border-top: 1px solid color-mix(in srgb, var(--bone) 17%, transparent); }
+.ritrovamenti .numero label { display: block; width: 100%; }
+.ritrovamenti .numero .form-input { display: block; width: 100%; margin-top: 3px; }
+.ritrovamenti .numero form + form { margin-top: 10px; }
+.ritrovamenti > .tenue { margin: 0; padding: 4px 16px 12px; }
 .verbale > .actions-row { margin: 0; padding: 14px 16px 16px; border-top: 1px solid color-mix(in srgb, var(--bone) 17%, transparent); }
 @media (max-width: 1180px) {
     .rapporto { grid-template-columns: minmax(0, 1fr); gap: 10px; }
     .archivio { display: flex; overflow-x: auto; padding-bottom: 14px; scrollbar-width: thin; }
     .archivio a { flex: none; max-width: 230px; margin-right: 7px; }
+}
+@media (max-width: 980px) {
+    .rapporto__fogli { grid-template-columns: minmax(0, 1fr); }
+    .ritrovamenti { position: static; order: -1; max-height: none; }
 }
 @media (max-width: 560px) {
     .copertina__testa { font-size: 1rem; }

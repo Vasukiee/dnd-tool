@@ -2,20 +2,18 @@
 {% block title %}Cronaca — Il Registro{% endblock %}
 {% block content %}
 
-{% set LETTERE = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' %}
-
 {# Una sessione: gli eventi arrivano dal più recente, il verbale li racconta dal primo #}
 {% macro verbale(s) %}
 <section class="verbale">
     <header class="verbale__testa">
-        <b>{% if s.episodio_numero %}{{ '%02d' % s.episodio_numero }}-{% endif %}{{ s.sessione }}</b>
+        <b>{{ sigle[s.eventi[0].id][0] }}</b>
         <h3>Sessione {{ s.sessione }}{% if not scelto and s.episodio_numero %}<small>{{ s.episodio_titolo or 'Episodio %s' % s.episodio_numero }}</small>{% endif %}</h3>
         <time title="Registrata il">{{ data_breve(s.eventi[-1].data_inserimento) }}</time>
     </header>
     <ol>
         {% for e in s.eventi | reverse %}
-        <li>
-            <span class="verbale__lettera">{{ LETTERE[loop.index0 % 26] * (loop.index0 // 26 + 1) }}</span>
+        <li id="evento-{{ e.id }}">
+            <span class="verbale__lettera">{{ sigle[e.id][1] }}</span>
             <div class="verbale__voce">
                 <p>{{ e.riassunto }}</p>
                 {% if e.location_nome %}<p class="verbale__luogo">{{ e.location_nome }}</p>{% endif %}
@@ -57,6 +55,18 @@
 <form method="post" action="{{ azione }}">
     <label>Episodio <input type="number" name="numero" class="form-input" min="1" max="9999" required value="{{ numero }}"></label>
     <label>Titolo <input type="text" name="titolo" class="form-input form-input--largo" maxlength="120" placeholder="facoltativo" value="{{ titolo }}"></label>
+    <button type="submit" class="btn btn--piccolo">Salva</button>
+</form>
+{% endmacro %}
+
+{% macro modulo_ritrovamento(azione, nome, evento_id) %}
+<form method="post" action="{{ azione }}">
+    <label>Oggetto <input type="text" name="nome" class="form-input" maxlength="120" required value="{{ nome }}"></label>
+    <label>Trovato in
+        <select name="evento_id" class="form-input">
+            {% for s in sessioni %}{% for e in s.eventi %}<option value="{{ e.id }}" {% if e.id == evento_id %}selected{% endif %}>{{ sigle[e.id] | join(' ') }}: {{ e.riassunto | truncate(60) }}</option>{% endfor %}{% endfor %}
+        </select>
+    </label>
     <button type="submit" class="btn btn--piccolo">Salva</button>
 </form>
 {% endmacro %}
@@ -122,7 +132,34 @@
         <p class="tenue">Con «Sposta sessione» puoi assegnare questi eventi a un episodio, una sessione alla volta.</p>
         {% endif %}
         {% if sessioni %}
-        <div class="verbali">{% for s in sessioni %}{{ verbale(s) }}{% endfor %}</div>
+        <div class="rapporto__fogli">
+            <div class="verbali">{% for s in sessioni %}{{ verbale(s) }}{% endfor %}</div>
+            <aside class="ritrovamenti">
+                <h3>Ritrovamenti <b>{{ ritrovamenti | length }}</b></h3>
+                {% if ritrovamenti %}
+                <ul>
+                    {% for r in ritrovamenti %}
+                    <li>
+                        <a href="#evento-{{ r.evento_id }}"><strong>{{ r.nome }}</strong><b>{{ sigle[r.evento_id] | join(' ') }}</b>{% if r.location_nome %}<span>{{ r.location_nome }}</span>{% endif %}</a>
+                        <details class="numero">
+                            <summary aria-label="Modifica {{ r.nome }}">Modifica</summary>
+                            {{ modulo_ritrovamento(url_for('modifica_ritrovamento', ritrovamento_id=r.id), r.nome, r.evento_id) }}
+                            <form method="post" action="{{ url_for('elimina_ritrovamento', ritrovamento_id=r.id) }}" onsubmit="return confirm('Eliminare questo ritrovamento?');">
+                                <button type="submit" class="btn btn--danger btn--piccolo">Elimina</button>
+                            </form>
+                        </details>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="tenue">Ancora nessun oggetto.</p>
+                {% endif %}
+                <details class="numero">
+                    <summary class="btn btn--ghost btn--piccolo">+ Ritrovamento</summary>
+                    {{ modulo_ritrovamento(url_for('nuovo_ritrovamento'), '', sessioni[0].eventi[0].id) }}
+                </details>
+            </aside>
+        </div>
         {% else %}
         <p class="tenue">Ancora nessun evento.</p>
         {% endif %}
