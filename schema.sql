@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS quest (
     FOREIGN KEY (location_id) REFERENCES locations(id)
 );
 
--- Tabella ponte: NPC coinvolti in una quest (relazione molti-a-molti)
+-- Non più usata: agli incarichi si collegano i soggetti (quest_pg). I dati di prima restano
 CREATE TABLE IF NOT EXISTS quest_npc (
     quest_id INTEGER NOT NULL,
     npc_id INTEGER NOT NULL,
@@ -97,7 +97,13 @@ CREATE TABLE IF NOT EXISTS eventi (
 CREATE TABLE IF NOT EXISTS ritrovamenti (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nome TEXT NOT NULL,
-    evento_id INTEGER NOT NULL REFERENCES eventi(id)
+    evento_id INTEGER NOT NULL REFERENCES eventi(id),
+    descrizione_breve TEXT NOT NULL DEFAULT '',
+    classe TEXT NOT NULL DEFAULT '',
+    fascicolo TEXT NOT NULL DEFAULT '',             -- Markdown; ||così|| è censurato (vedi fascicoli.py)
+    didascalia TEXT NOT NULL DEFAULT '',
+    immagine_id INTEGER REFERENCES immagini(id),
+    visibile_giocatrice INTEGER NOT NULL DEFAULT 0
 );
 
 -- STATO DEI PERSONAGGI (una riga per personaggio giocante)
@@ -147,7 +153,32 @@ CREATE TABLE IF NOT EXISTS pg_abilita (
     FOREIGN KEY (pg_id) REFERENCES pg_stato(id) ON DELETE CASCADE
 );
 
--- FATTI ACCERTATI
+-- COLLEGAMENTI molti a molti (vedi _PONTI in db.py)
+CREATE TABLE IF NOT EXISTS locations_fazioni (      -- fazioni presenti in un luogo
+    location_id INTEGER NOT NULL REFERENCES locations(id) ON DELETE CASCADE,
+    fazione_id INTEGER NOT NULL REFERENCES fazioni(id),
+    PRIMARY KEY (location_id, fazione_id)
+);
+
+CREATE TABLE IF NOT EXISTS pg_fazioni (             -- fazioni di appartenenza di un soggetto
+    pg_id INTEGER NOT NULL REFERENCES pg_stato(id) ON DELETE CASCADE,
+    fazione_id INTEGER NOT NULL REFERENCES fazioni(id),
+    PRIMARY KEY (pg_id, fazione_id)
+);
+
+CREATE TABLE IF NOT EXISTS quest_pg (               -- soggetti coinvolti in un incarico
+    quest_id INTEGER NOT NULL REFERENCES quest(id) ON DELETE CASCADE,
+    pg_id INTEGER NOT NULL REFERENCES pg_stato(id) ON DELETE CASCADE,
+    PRIMARY KEY (quest_id, pg_id)
+);
+
+CREATE TABLE IF NOT EXISTS quest_episodi (          -- episodi in cui si svolge un incarico
+    quest_id INTEGER NOT NULL REFERENCES quest(id) ON DELETE CASCADE,
+    episodio_id INTEGER NOT NULL REFERENCES episodi(id) ON DELETE CASCADE,
+    PRIMARY KEY (quest_id, episodio_id)
+);
+
+-- FATTI ACCERTATI: non più usati, sostituiti dai ritrovamenti. I dati di prima restano
 CREATE TABLE IF NOT EXISTS fatti_accertati (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     descrizione TEXT NOT NULL,

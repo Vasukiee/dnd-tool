@@ -1,5 +1,6 @@
 import datetime
 import os
+import secrets
 import sqlite3
 
 CARTELLA = os.path.dirname(os.path.abspath(__file__))
@@ -65,7 +66,8 @@ class EliminazioneBloccata(Exception):
 # (ref_tabella, colonna_fk, label_singolare, label_plurale)
 _FK_DIPENDENZE: dict[str, list[tuple[str, str, str, str]]] = {
     "fazioni": [
-        ("locations", "fazione_controllante_id", "location",           "location"),
+        ("locations_fazioni", "fazione_id", "luogo", "luoghi"),
+        ("pg_fazioni", "fazione_id", "soggetto", "soggetti"),
         ("npc",       "fazione_id",              "personaggio",         "personaggi"),
     ],
     "locations": [
@@ -74,19 +76,21 @@ _FK_DIPENDENZE: dict[str, list[tuple[str, str, str, str]]] = {
         ("quest",        "location_id",         "incarico",             "incarichi"),
         ("eventi",       "location_id",         "evento",               "eventi"),
         ("tracce_audio", "location_id",         "traccia audio",        "tracce audio"),
-        ("pg_stato",     "location_attuale_id", "personaggio giocante", "personaggi giocanti"),
     ],
-    "npc": [
-        ("quest_npc", "npc_id", "collegamento a incarico", "collegamenti a incarichi"),
-    ],
+    "npc": [],
     "quest": [
-        ("quest_npc",    "quest_id", "collegamento a personaggio", "collegamenti a personaggi"),
         ("tracce_audio", "quest_id", "traccia audio",              "tracce audio"),
     ],
     "eventi": [
         ("ritrovamenti", "evento_id", "ritrovamento", "ritrovamenti"),
     ],
-    "fatti_accertati": [],
+}
+
+# Legami che le pagine non mostrano più: non devono impedire di eliminare, si tolgono da soli
+_LEGAMI_DI_PRIMA = {
+    "npc": "DELETE FROM quest_npc WHERE npc_id = ?",
+    "quest": "DELETE FROM quest_npc WHERE quest_id = ?",
+    "locations": "UPDATE pg_stato SET location_attuale_id = NULL WHERE location_attuale_id = ?",
 }
 
 # (descrizione entità, participio concordato per "è ancora ___ata/o a")
@@ -96,8 +100,24 @@ _ETICHETTE_TABELLE: dict[str, tuple[str, str]] = {
     "npc":             ("questo personaggio","collegato"),
     "quest":           ("questo incarico",   "collegato"),
     "eventi":          ("questo evento",     "collegato"),
-    "fatti_accertati": ("questa verità",     "collegata"),
 }
+
+
+def chiave_segreta():
+    """La chiave che firma lo sblocco della vista Master. Si genera una volta sola e
+    resta accanto al database: chi legge il codice non può falsificare lo sblocco."""
+    percorso = os.path.join(os.path.dirname(DB_PATH), "chiave_segreta")
+    try:
+        descrittore = os.open(percorso, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(descrittore, "w", encoding="ascii") as f:
+            f.write(secrets.token_hex(32))
+    with open(percorso, encoding="ascii") as f:
+        chiave = f.read().strip()
+    # Vuota se un avvio si è interrotto a metà: meglio una chiave che dura fino alla chiusura
+    return chiave if len(chiave) >= 32 else secrets.token_hex(32)
 
 
 def get_connection():
@@ -115,6 +135,9 @@ def _dictify(rows):
 # EXISTS non le aggiunge ai database che la tabella ce l'hanno già.
 _COLONNE_AGGIUNTE = [
     ("eventi", "episodio_id", "INTEGER REFERENCES episodi(id) ON DELETE SET NULL"),
+    *(("ritrovamenti", c, "TEXT NOT NULL DEFAULT ''") for c in ("descrizione_breve", "classe", "fascicolo", "didascalia")),
+    ("ritrovamenti", "immagine_id", "INTEGER REFERENCES immagini(id)"),
+    ("ritrovamenti", "visibile_giocatrice", "INTEGER NOT NULL DEFAULT 0"),
     ("nodi", "tentativi", "INTEGER NOT NULL DEFAULT 0"),
     ("nodi", "fallimento_id", "INTEGER REFERENCES nodi(id) ON DELETE SET NULL"),
     ("oggetti_scena", "nome", "TEXT NOT NULL DEFAULT ''"),
@@ -140,6 +163,7 @@ def applica_schema():
         with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
             conn.executescript(f.read())
         with conn:
+            conn.execute("BEGIN IMMEDIATE")     # tutto o niente, colonne nuove comprese
             if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'mosse_vecchie'").fetchone():
                 conn.execute("""INSERT INTO mosse (id, partita_id, tipo, nodo_id, combinazione_id)
                                 SELECT id, partita_id, tipo, nodo_id, combinazione_id FROM mosse_vecchie""")
@@ -147,10 +171,17 @@ def applica_schema():
             for tabella, colonna, tipo in _COLONNE_AGGIUNTE:
                 if colonna not in {r["name"] for r in conn.execute(f"PRAGMA table_info({tabella})")}:
                     conn.execute(f"ALTER TABLE {tabella} ADD COLUMN {colonna} {tipo}")
+                    if (tabella, colonna) == ("ritrovamenti", "visibile_giocatrice"):
+                        conn.execute("UPDATE ritrovamenti SET visibile_giocatrice = 1")     # erano già in cronaca
             # Prima un oggetto dava la prova appena cliccato: ora la dà un suo esame
             conn.execute("""INSERT INTO esami (oggetto_id, nodo_id)
                             SELECT id, nodo_id FROM oggetti_scena WHERE nodo_id IS NOT NULL""")
             conn.execute("UPDATE oggetti_scena SET nodo_id = NULL WHERE nodo_id IS NOT NULL")
+            # Un luogo aveva una sola fazione, quella controllante: ora ha quelle presenti
+            conn.execute("""INSERT OR IGNORE INTO locations_fazioni (location_id, fazione_id)
+                            SELECT locations.id, fazioni.id FROM locations
+                            JOIN fazioni ON fazioni.id = locations.fazione_controllante_id""")
+            conn.execute("UPDATE locations SET fazione_controllante_id = NULL WHERE fazione_controllante_id IS NOT NULL")
     finally:
         conn.close()
 
@@ -198,22 +229,6 @@ def get_quest_attive(location_id=None):
         )
     else:
         cur.execute("SELECT * FROM quest WHERE stato = 'attiva'")
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    return _dictify(rows)
-
-
-def get_npc_per_quest(quest_id):
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute(
-        """SELECT npc.*, quest_npc.ruolo_nella_quest
-           FROM quest_npc
-                    JOIN npc ON quest_npc.npc_id = npc.id
-           WHERE quest_npc.quest_id = ?""",
-        (quest_id,)
-    )
     rows = cur.fetchall()
     cur.close()
     conn.close()
@@ -270,7 +285,8 @@ def sposta_sessione(da_episodio, da_sessione, episodio_id, sessione):
 
 def get_all_ritrovamenti():
     """Dal più recente, con il luogo e l'episodio dell'evento in cui sono stati trovati."""
-    return _leggi(f"""SELECT ritrovamenti.*, eventi.episodio_id, locations.nome AS location_nome
+    return _leggi(f"""SELECT ritrovamenti.*, eventi.episodio_id, eventi.sessione, locations.nome AS location_nome,
+                             episodi.numero AS episodio_numero
                       FROM ritrovamenti
                                JOIN eventi ON ritrovamenti.evento_id = eventi.id
                                LEFT JOIN locations ON eventi.location_id = locations.id
@@ -286,8 +302,43 @@ def aggiorna_ritrovamento(ritrovamento_id, nome, evento_id):
     _scrivi("UPDATE ritrovamenti SET nome = ?, evento_id = ? WHERE id = ?", (nome, evento_id, ritrovamento_id))
 
 
-def elimina_ritrovamento(ritrovamento_id):
-    _scrivi("DELETE FROM ritrovamenti WHERE id = ?", (ritrovamento_id,))
+# --- COLLEGAMENTI ---
+
+# tabella ponte: (colonna di chi collega, colonna del collegato, tabella del collegato, ordine)
+_PONTI = {
+    "locations_fazioni": ("location_id", "fazione_id", "fazioni", "nome"),
+    "pg_fazioni": ("pg_id", "fazione_id", "fazioni", "nome"),
+    "quest_pg": ("quest_id", "pg_id", "pg_stato", "nome"),
+    "quest_episodi": ("quest_id", "episodio_id", "episodi", "numero"),
+}
+
+
+def get_collegati(ponte):
+    """{id di chi collega: [collegati]}, per esempio le fazioni di ogni luogo."""
+    da, a, tabella, ordine = _PONTI[ponte]
+    risultato = {}
+    for r in _leggi(f"SELECT {ponte}.{da} AS _da, {tabella}.* FROM {ponte} JOIN {tabella} ON {tabella}.id = {ponte}.{a} "
+                    f"ORDER BY {tabella}.{ordine}"):
+        risultato.setdefault(r.pop("_da"), []).append(r)
+    return risultato
+
+
+def imposta_collegati(ponte, id_, collegati):
+    """Sostituisce i collegamenti di id_; quelli verso qualcosa che non esiste più si ignorano."""
+    da, a, tabella, _ = _PONTI[ponte]
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute(f"DELETE FROM {ponte} WHERE {da} = ?", (id_,))
+            conn.executemany(f"INSERT OR IGNORE INTO {ponte} ({da}, {a}) SELECT ?, id FROM {tabella} WHERE id = ?",
+                             [(id_, c) for c in collegati])
+    finally:
+        conn.close()
+
+
+def aggiungi_collegato(ponte, id_, collegato):
+    da, a, _, _ = _PONTI[ponte]
+    _scrivi(f"INSERT OR IGNORE INTO {ponte} ({da}, {a}) VALUES (?, ?)", (id_, collegato))
 
 
 # --- EPISODI ---
@@ -481,22 +532,6 @@ def get_fazioni_rilevanti(location_id=None):
     return _dictify(rows)
 
 
-def get_fatti_accertati(rilevanza_minima=None):
-    conn = get_connection()
-    cur = conn.cursor()
-    if rilevanza_minima:
-        cur.execute(
-            "SELECT * FROM fatti_accertati WHERE rilevanza = ? ORDER BY sessione DESC",
-            (rilevanza_minima,)
-        )
-    else:
-        cur.execute("SELECT * FROM fatti_accertati ORDER BY sessione DESC")
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    return _dictify(rows)
-
-
 def get_all_locations():
     conn = get_connection()
     cur = conn.cursor()
@@ -637,31 +672,9 @@ def get_npc_full(npc_id):
         conn.close()
         return None
     npc = dict(row)
-    cur.execute(
-        """SELECT quest.id, quest.nome, quest.stato, quest_npc.ruolo_nella_quest
-           FROM quest_npc JOIN quest ON quest_npc.quest_id = quest.id
-           WHERE quest_npc.npc_id = ?""",
-        (npc_id,)
-    )
-    npc["quest_collegate"] = _dictify(cur.fetchall())
     cur.close()
     conn.close()
     return npc
-
-
-def get_incarichi_per_npc(solo_visibili=False):
-    """{id del personaggio: nomi degli incarichi in cui compare}"""
-    conn = get_connection()
-    try:
-        righe = conn.execute(
-            """SELECT quest_npc.npc_id, quest.nome FROM quest_npc JOIN quest ON quest.id = quest_npc.quest_id
-               WHERE quest.visibile_giocatrice = 1 OR ?""", (not solo_visibili,)).fetchall()
-    finally:
-        conn.close()
-    risultato = {}
-    for r in righe:
-        risultato.setdefault(r["npc_id"], set()).add(r["nome"])
-    return risultato
 
 
 def get_all_fazioni_full():
@@ -684,10 +697,16 @@ def get_fazione_full(fazione_id):
         conn.close()
         return None
     fazione = dict(row)
-    cur.execute("SELECT id, nome, stato FROM npc WHERE fazione_id = ?", (fazione_id,))
+    cur.execute("SELECT id, nome, stato, visibile_giocatrice FROM npc WHERE fazione_id = ?", (fazione_id,))
     fazione["membri"] = _dictify(cur.fetchall())
-    cur.execute("SELECT id, nome FROM locations WHERE fazione_controllante_id = ?", (fazione_id,))
-    fazione["territori"] = _dictify(cur.fetchall())
+    cur.execute("""SELECT locations.id, locations.nome, locations.visibile_giocatrice FROM locations
+                   JOIN locations_fazioni ON locations_fazioni.location_id = locations.id
+                   WHERE locations_fazioni.fazione_id = ? ORDER BY locations.nome""", (fazione_id,))
+    fazione["luoghi"] = _dictify(cur.fetchall())
+    cur.execute("""SELECT pg_stato.id, pg_stato.nome, pg_stato.stato FROM pg_stato
+                   JOIN pg_fazioni ON pg_fazioni.pg_id = pg_stato.id
+                   WHERE pg_fazioni.fazione_id = ? ORDER BY pg_stato.nome""", (fazione_id,))
+    fazione["soggetti"] = _dictify(cur.fetchall())
     cur.close()
     conn.close()
     return fazione
@@ -725,50 +744,31 @@ def get_quest_full(quest_id):
         conn.close()
         return None
     quest = dict(row)
-    cur.execute(
-        """SELECT npc.id, npc.nome, npc.stato, quest_npc.ruolo_nella_quest
-           FROM quest_npc JOIN npc ON quest_npc.npc_id = npc.id
-           WHERE quest_npc.quest_id = ?""",
-        (quest_id,)
-    )
-    quest["npc_coinvolti"] = _dictify(cur.fetchall())
     cur.close()
     conn.close()
+    quest["soggetti"] = get_collegati("quest_pg").get(quest_id, [])
+    quest["episodi"] = get_collegati("quest_episodi").get(quest_id, [])
     return quest
 
 
 def get_all_locations_full():
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute(
-        """SELECT locations.*, fazioni.nome as fazione_nome
-           FROM locations LEFT JOIN fazioni ON locations.fazione_controllante_id = fazioni.id
-           ORDER BY locations.nome"""
-    )
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    return _dictify(rows)
+    presenti = get_collegati("locations_fazioni")
+    return [{**l, "fazioni": presenti.get(l["id"], [])} for l in _leggi("SELECT * FROM locations ORDER BY nome")]
 
 
 def get_location_full(location_id):
     conn = get_connection()
     cur = conn.cursor()
-    cur.execute(
-        """SELECT locations.*, fazioni.nome as fazione_nome
-           FROM locations LEFT JOIN fazioni ON locations.fazione_controllante_id = fazioni.id
-           WHERE locations.id = ?""",
-        (location_id,)
-    )
+    cur.execute("SELECT * FROM locations WHERE id = ?", (location_id,))
     row = cur.fetchone()
     if not row:
         cur.close()
         conn.close()
         return None
-    location = dict(row)
-    cur.execute("SELECT id, nome, stato FROM npc WHERE location_attuale_id = ?", (location_id,))
+    location = {**dict(row), "fazioni": get_collegati("locations_fazioni").get(location_id, [])}
+    cur.execute("SELECT id, nome, stato, visibile_giocatrice FROM npc WHERE location_attuale_id = ?", (location_id,))
     location["npc_presenti"] = _dictify(cur.fetchall())
-    cur.execute("SELECT id, nome, stato FROM quest WHERE location_id = ?", (location_id,))
+    cur.execute("SELECT id, nome, stato, visibile_giocatrice FROM quest WHERE location_id = ?", (location_id,))
     location["quest_collegate"] = _dictify(cur.fetchall())
     cur.execute(
         f"{_EVENTI} WHERE eventi.location_id = ? {_ORDINE_EVENTI}",
@@ -784,18 +784,8 @@ def get_all_eventi():
     return _leggi(f"{_EVENTI} {_ORDINE_EVENTI}")
 
 
-def get_all_fatti():
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM fatti_accertati ORDER BY sessione DESC, id DESC")
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
-    return _dictify(rows)
-
-
 def delete_record(tabella, record_id):
-    tabelle_consentite = {"npc", "fazioni", "locations", "quest", "eventi", "fatti_accertati"}
+    tabelle_consentite = {"npc", "fazioni", "locations", "quest", "eventi"}
     if tabella not in tabelle_consentite:
         raise ValueError(f"Tabella non consentita: {tabella}")
 
@@ -822,6 +812,8 @@ def delete_record(tabella, record_id):
                 f"Rimuovi o sposta prima quei collegamenti."
             )
 
+        if tabella in _LEGAMI_DI_PRIMA:
+            cur.execute(_LEGAMI_DI_PRIMA[tabella], (record_id,))
         cur.execute(f"DELETE FROM {tabella} WHERE id = ?", (record_id,))
         conn.commit()
     finally:
@@ -830,7 +822,7 @@ def delete_record(tabella, record_id):
 
 
 def get_stats_riepilogo(solo_visibili=False):
-    """solo_visibili: per la vista giocatrice, dove anche un numero può svelare qualcosa"""
+    """solo_visibili: per la vista giocatori, dove anche un numero può svelare qualcosa"""
     conn = get_connection()
     cur = conn.cursor()
 
@@ -847,7 +839,7 @@ def get_stats_riepilogo(solo_visibili=False):
         "fazioni_totali": scalare("SELECT COUNT(*) FROM fazioni WHERE attiva = 1"),
         "locations_totali": scalare("SELECT COUNT(*) FROM locations WHERE 1" + visibili),
         "eventi_totali": scalare("SELECT COUNT(*) FROM eventi"),
-        "fatti_totali": scalare("SELECT COUNT(*) FROM fatti_accertati"),
+        "ritrovamenti_totali": scalare("SELECT COUNT(*) FROM ritrovamenti WHERE 1" + visibili),
         "pg_totali": scalare("SELECT COUNT(*) FROM pg_stato"),
     }
     cur.close()
@@ -866,13 +858,16 @@ def upsert_fazione(nome, **kwargs):
         if kwargs:
             set_clause = ", ".join(f"{k} = ?" for k in kwargs)
             cur.execute(f"UPDATE fazioni SET {set_clause} WHERE nome = ?", (*kwargs.values(), nome))
+        fazione_id = existing["id"]
     else:
         cols = ", ".join(["nome"] + list(kwargs.keys()))
         placeholders = ", ".join(["?"] * (1 + len(kwargs)))
         cur.execute(f"INSERT INTO fazioni ({cols}) VALUES ({placeholders})", (nome, *kwargs.values()))
+        fazione_id = cur.lastrowid
     conn.commit()
     cur.close()
     conn.close()
+    return fazione_id
 
 
 def upsert_location(nome, **kwargs):
@@ -884,13 +879,16 @@ def upsert_location(nome, **kwargs):
         if kwargs:
             set_clause = ", ".join(f"{k} = ?" for k in kwargs)
             cur.execute(f"UPDATE locations SET {set_clause} WHERE nome = ?", (*kwargs.values(), nome))
+        location_id = existing[0]
     else:
         cols = ", ".join(["nome"] + list(kwargs.keys()))
         placeholders = ", ".join(["?"] * (1 + len(kwargs)))
         cur.execute(f"INSERT INTO locations ({cols}) VALUES ({placeholders})", (nome, *kwargs.values()))
+        location_id = cur.lastrowid
     conn.commit()
     cur.close()
     conn.close()
+    return location_id
 
 
 def upsert_npc(nome, **kwargs):
@@ -952,48 +950,9 @@ def aggiorna_quest(quest_id, nome, **kwargs):
     conn.close()
 
 
-def link_npc_quest(quest_id, npc_id, ruolo_nella_quest=None):
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute(
-        """INSERT INTO quest_npc (quest_id, npc_id, ruolo_nella_quest)
-           VALUES (?, ?, ?)
-               ON CONFLICT (quest_id, npc_id) DO UPDATE SET ruolo_nella_quest = excluded.ruolo_nella_quest""",
-        (quest_id, npc_id, ruolo_nella_quest)
-    )
-    conn.commit()
-    cur.close()
-    conn.close()
-
-
-def unlink_npc_quest(quest_id, npc_id):
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute(
-        "DELETE FROM quest_npc WHERE quest_id = ? AND npc_id = ?",
-        (quest_id, npc_id)
-    )
-    conn.commit()
-    cur.close()
-    conn.close()
-
-
 def add_evento(sessione, riassunto, conseguenze_attive=None, location_id=None, episodio_id=None):
     _scrivi("""INSERT INTO eventi (sessione, riassunto, conseguenze_attive, location_id, episodio_id)
                VALUES (?, ?, ?, ?, ?)""", (sessione, riassunto, conseguenze_attive, location_id, episodio_id))
-
-
-def add_fatto_accertato(descrizione, sessione=None, rilevanza='media', note=None):
-    conn = get_connection()
-    cur = conn.cursor()
-    cur.execute(
-        """INSERT INTO fatti_accertati (descrizione, sessione, rilevanza, note)
-           VALUES (?, ?, ?, ?)""",
-        (descrizione, sessione, rilevanza, note)
-    )
-    conn.commit()
-    cur.close()
-    conn.close()
 
 
 def get_sessione_completata(numero_sessione):

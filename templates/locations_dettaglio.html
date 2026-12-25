@@ -21,7 +21,7 @@
 </header>
 
 <dl class="celle">
-    {{ cella('Controllato da', location.fazione_nome) }}
+    <div><dt>{{ 'Fazione presente' if location.fazioni | length == 1 else 'Fazioni presenti' }}</dt><dd>{% for f in location.fazioni %}<a href="{{ url_for('dettaglio_fazione', fazione_id=f.id) }}">{{ f.nome }}</a>{{ ', ' if not loop.last }}{% else %}—{% endfor %}</dd></div>
     {{ cella('Stato attuale', location.stato_attuale) }}
 </dl>
 {{ testo('Descrizione', location.descrizione_breve) }}

@@ -364,6 +364,7 @@ def _elimina_immagini_orfane(conn):
     conn.execute("""DELETE FROM immagini WHERE id NOT IN (
                         SELECT immagine_id FROM nodi WHERE immagine_id IS NOT NULL
                         UNION SELECT sfondo_id FROM scene WHERE sfondo_id IS NOT NULL
+                        UNION SELECT immagine_id FROM ritrovamenti WHERE immagine_id IS NOT NULL
                         UNION SELECT immagine_id FROM oggetti_scena)""")
 
 

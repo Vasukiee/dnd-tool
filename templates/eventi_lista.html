@@ -20,9 +20,9 @@
                 {% if e.conseguenze_attive %}<p class="verbale__conseguenza">{{ e.conseguenze_attive }}</p>{% endif %}
                 <div class="actions-row">
                     <a class="btn btn--ghost btn--piccolo" href="{{ url_for('modifica_evento', evento_id=e.id) }}">Modifica</a>
-                    <form method="POST" action="{{ url_for('elimina_evento', evento_id=e.id) }}" onsubmit="return confirm('Eliminare questo evento dalla cronaca?');">
+                    {% if not modalita_giocatrice %}<form method="POST" action="{{ url_for('elimina_evento', evento_id=e.id) }}" onsubmit="return confirm('Eliminare questo evento dalla cronaca?');">
                         <button type="submit" class="btn btn--danger btn--piccolo">Elimina</button>
-                    </form>
+                    </form>{% endif %}
                 </div>
             </div>
         </li>
@@ -131,6 +131,9 @@
         {% elif scelto %}
         <p class="tenue">Con «Sposta sessione» puoi assegnare questi eventi a un episodio, una sessione alla volta.</p>
         {% endif %}
+        {% if incarichi %}
+        <p class="collegati rapporto__incarichi">Incarichi {% for q in incarichi %}<a class="tag tag--{{ q.stato }}" href="{{ url_for('dettaglio_quest', quest_id=q.id) }}">{{ q.nome }}</a>{% endfor %}</p>
+        {% endif %}
         {% if sessioni %}
         <div class="rapporto__fogli">
             <div class="verbali">{% for s in sessioni %}{{ verbale(s) }}{% endfor %}</div>
@@ -140,24 +143,33 @@
                 <ul>
                     {% for r in ritrovamenti %}
                     <li>
-                        <a href="#evento-{{ r.evento_id }}"><strong>{{ r.nome }}</strong><b>{{ sigle[r.evento_id] | join(' ') }}</b>{% if r.location_nome %}<span>{{ r.location_nome }}</span>{% endif %}</a>
+                        <div class="ritrovamenti__voce">
+                            <a href="{{ url_for('ritrovamenti.fascicolo', ritrovamento_id=r.id) }}"><strong>{{ html_riga(r.nome) }}</strong></a>
+                            <a href="#evento-{{ r.evento_id }}" title="Vai all'evento"><b>{{ sigle[r.evento_id] | join(' ') }}</b></a>
+                            {% if r.location_nome %}<span>{{ r.location_nome }}</span>{% endif %}
+                            {% if not modalita_giocatrice and not r.visibile_giocatrice %}<span>Nascosto ai giocatori</span>{% endif %}
+                        </div>
+                        {% if not modalita_giocatrice %}
                         <details class="numero">
-                            <summary aria-label="Modifica {{ r.nome }}">Modifica</summary>
-                            {{ modulo_ritrovamento(url_for('modifica_ritrovamento', ritrovamento_id=r.id), r.nome, r.evento_id) }}
-                            <form method="post" action="{{ url_for('elimina_ritrovamento', ritrovamento_id=r.id) }}" onsubmit="return confirm('Eliminare questo ritrovamento?');">
+                            <summary aria-label="Modifica {{ r.titolo }}">Modifica</summary>
+                            {{ modulo_ritrovamento(url_for('ritrovamenti.modifica_rapida', ritrovamento_id=r.id), r.nome, r.evento_id) }}
+                            <form method="post" action="{{ url_for('ritrovamenti.elimina', ritrovamento_id=r.id) }}" onsubmit="return confirm('Eliminare questo ritrovamento e il suo fascicolo?');">
                                 <button type="submit" class="btn btn--danger btn--piccolo">Elimina</button>
                             </form>
                         </details>
+                        {% endif %}
                     </li>
                     {% endfor %}
                 </ul>
                 {% else %}
                 <p class="tenue">Ancora nessun oggetto.</p>
                 {% endif %}
+                {% if not modalita_giocatrice %}
                 <details class="numero">
                     <summary class="btn btn--ghost btn--piccolo">+ Ritrovamento</summary>
-                    {{ modulo_ritrovamento(url_for('nuovo_ritrovamento'), '', sessioni[0].eventi[0].id) }}
+                    {{ modulo_ritrovamento(url_for('ritrovamenti.nuovo_rapido'), '', sessioni[0].eventi[0].id) }}
                 </details>
+                {% endif %}
             </aside>
         </div>
         {% else %}

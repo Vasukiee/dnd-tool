@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_moduli.html" import scelte %}
 {% block title %}{% if pg %}{{ pg.nome or 'Personaggio' }}{% else %}Nuovo personaggio{% endif %} — Il Registro{% endblock %}
 {% block content %}
 
@@ -52,15 +53,14 @@
                 <input type="number" id="sessione_corrente" name="sessione_corrente" value="{{ pg.sessione_corrente if pg else 0 }}">
             </div>
 
+            {{ scelte('fazioni', 'Fazioni di appartenenza', fazioni, sue, 'Nessuna fazione registrata, per ora.') }}
+
+            {% if incarichi %}
             <div class="form-field">
-                <label for="location_attuale_id">Location attuale</label>
-                <select id="location_attuale_id" name="location_attuale_id">
-                    <option value="">— nessuna —</option>
-                    {% for l in locations %}
-                    <option value="{{ l.id }}" {% if pg and pg.location_attuale_id == l.id %}selected{% endif %}>{{ l.nome }}</option>
-                    {% endfor %}
-                </select>
+                <p class="form-label">Incarichi</p>
+                <p class="collegati">{% for q in incarichi %}<a class="tag" href="{{ url_for('dettaglio_quest', quest_id=q.id) }}">{{ q.nome }}</a>{% endfor %}</p>
             </div>
+            {% endif %}
 
             <div class="form-field">
                 <label for="note">Note libere</label>

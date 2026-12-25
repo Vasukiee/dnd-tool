@@ -15,7 +15,7 @@
     {% for l in locations_list %}
     <div class="card" data-lettera="{{ l.nome[:1] }}">
         <h3 class="card__title"><a href="{{ url_for('dettaglio_location', location_id=l.id) }}">{{ l.nome }}</a></h3>
-        <p class="card__subtitle">{{ l.tipo or 'tipo non specificato' }} {% if l.fazione_nome %}· controllato da {{ l.fazione_nome }}{% endif %}</p>
+        <p class="card__subtitle">{{ l.tipo or 'tipo non specificato' }} {% if l.fazioni %}· {{ l.fazioni | map(attribute='nome') | join(', ') }}{% endif %}</p>
         {% if l.descrizione_breve %}<p class="card__desc">{{ l.descrizione_breve }}</p>{% endif %}
         {% if l.stato_attuale %}
         <div class="card__footer">
@@ -26,7 +26,7 @@
         <form method="post" action="{{ url_for('location_toggle_visibile', location_id=l.id) }}" class="card__visibile">
             <button type="submit" class="completata-toggle {% if l.visibile_giocatrice %}completata-toggle--attivo{% endif %}">
                 <span class="completata-toggle__check">{% if l.visibile_giocatrice %}✓{% endif %}</span>
-                {{ 'Mostrabile alla giocatrice' if l.visibile_giocatrice else 'Nascosto' }}
+                {{ 'Mostrabile ai giocatori' if l.visibile_giocatrice else 'Nascosto' }}
             </button>
         </form>
         {% endif %}

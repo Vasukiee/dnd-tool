@@ -91,7 +91,7 @@
         await stato("Verifica delle credenziali", 34, 600);
         await stato("Autorizzazione confermata", 71, 550);
         await stato("Collegamento al Registro", 100, 500);
-        await stato("Benvenuta, " + UTENTE, 100, 850);
+        await stato("Benvenuto, " + UTENTE, 100, 850);
         apri();
     });
     trova("salta").addEventListener("click", apri);
@@ -143,7 +143,7 @@
         {{ tessera('locations', 'lista_locations', 'Luoghi', stats.locations_totali) }}
         {{ tessera('copioni', 'copioni_indice', 'Copioni', classe='tessera--piena') }}
         {{ tessera('audio', 'audio_lista', 'Audio', classe='tessera--piena') }}
-        {{ tessera('fatti', 'lista_fatti', 'Verità accertate', stats.fatti_totali, 'tessera--larga') }}
+        {{ tessera('ritrovamenti', 'ritrovamenti.registro', 'Ritrovamenti', stats.ritrovamenti_totali, 'tessera--larga') }}
         {{ tessera('eventi', 'lista_eventi', 'Cronaca', stats.eventi_totali, 'tessera--larga') }}
     </div>
 </div>

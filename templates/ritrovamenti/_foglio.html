@@ -1,0 +1,33 @@
+{# Il fascicolo. È lo stesso per la pagina e per l'anteprima dell'editor (bozza=True) #}
+{% set clic = not bozza and not modalita_giocatrice %}
+{% macro riga(campo) %}{{ html_riga(r[campo], campo if clic) }}{% endmacro %}
+<article class="rit-scheda">
+    <header class="rit-scheda__testa">
+        <b>{{ r.codice }}</b>
+        <p>Archivio ritrovamenti</p>
+        <span class="rit-scheda__stato" data-stato="{{ r.timbro }}">{{ r.timbro }}</span>
+    </header>
+    <div class="rit-scheda__titolo">
+        <h1>{{ riga('nome') }}</h1>
+        {% if r.descrizione_breve %}<p>{{ riga('descrizione_breve') }}</p>{% endif %}
+    </div>
+    <div class="rit-scheda__corpo">
+        <aside class="rit-scheda__lato">
+            {% if r.immagine_id %}
+            <figure>
+                <div class="rit-mirino"><img {% if bozza %}data-foto{% else %}src="{{ url_for('ritrovamenti.foto', ritrovamento_id=r.id, v=r.immagine_id) }}"{% endif %} alt="Foto dell'oggetto"></div>
+                {% if r.didascalia %}<figcaption>{{ riga('didascalia') }}</figcaption>{% endif %}
+            </figure>
+            {% endif %}
+            <dl>
+                <div><dt>Classe</dt><dd>{% if r.classe %}{{ riga('classe') }}{% else %}Non assegnata{% endif %}</dd></div>
+                <div><dt>Luogo del ritrovamento</dt><dd>{{ r.location_nome or 'Non registrato' }}</dd></div>
+                {% if r.sessione %}<div><dt>Registrato in</dt><dd>{% if r.episodio_numero %}Episodio {{ r.episodio_numero }}, sessione {{ r.sessione }}{% else %}Sessione {{ r.sessione }}{% endif %}</dd></div>{% endif %}
+            </dl>
+        </aside>
+        <div class="rit-scheda__testo">
+            {% if r.fascicolo %}{{ html_fascicolo(r.fascicolo, 'fascicolo' if clic) }}
+            {% else %}<p class="tenue">L'analisi è ancora in corso. Nessun rapporto depositato.</p>{% endif %}
+        </div>
+    </div>
+</article>

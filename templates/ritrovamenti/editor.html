@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Modifica ritrovamento' if r.id else 'Nuovo ritrovamento' }} — Il Registro{% endblock %}
+{% block content %}
+
+<div class="page-header">
+    <p class="page-eyebrow">{{ r.codice if r.id else 'Ritrovamenti' }}</p>
+    <h1 class="page-title">{{ 'Modifica fascicolo' if r.id else 'Nuovo ritrovamento' }}</h1>
+</div>
+
+{% if not eventi %}
+<div class="empty-state">
+    <p class="empty-state__title">Prima serve un evento.</p>
+    <p>Ogni oggetto è legato all'evento in cui è stato trovato, e la cronaca è ancora vuota. <a href="{{ url_for('nuovo_evento') }}">Registra il primo evento</a>.</p>
+</div>
+{% else %}
+<div class="rit-editor">
+    <form id="rit-modulo" method="post" enctype="multipart/form-data" class="rit-modulo"
+          data-id="{{ r.id }}" data-anteprima="{{ url_for('ritrovamenti.anteprima') }}" data-censura="{{ url_for('ritrovamenti.censura') }}"
+          data-foto="{% if r.immagine_id %}{{ url_for('ritrovamenti.foto', ritrovamento_id=r.id, v=r.immagine_id) }}{% endif %}">
+        <input type="hidden" name="versione" value="{{ versione }}">
+        <div class="rit-modulo__campi">
+            <div class="form-field">
+                <label for="nome">Nome dell'oggetto</label>
+                <input type="text" id="nome" name="nome" maxlength="160" required value="{{ r.nome }}">
+            </div>
+            <div class="form-field">
+                <label for="classe">Classe (testo libero, per esempio «Contenuto»)</label>
+                <input type="text" id="classe" name="classe" maxlength="80" value="{{ r.classe }}">
+            </div>
+            <div class="form-field rit-modulo__largo">
+                <label for="evento_id">Trovato in</label>
+                <select id="evento_id" name="evento_id">
+                    {% for e in eventi %}<option value="{{ e.id }}" {% if e.id == r.evento_id %}selected{% endif %}>{{ sigle[e.id] | join(' ') }}: {{ e.riassunto | truncate(90) }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="form-field rit-modulo__largo">
+                <label for="descrizione_breve">Descrizione breve (si legge nell'elenco)</label>
+                <textarea id="descrizione_breve" name="descrizione_breve" rows="2" maxlength="400">{{ r.descrizione_breve }}</textarea>
+            </div>
+            <div class="form-field">
+                <label for="foto">Foto (puoi anche incollarla con Ctrl+V)</label>
+                <input type="file" id="foto" name="foto" accept="image/png,image/jpeg,image/webp,image/gif">
+            </div>
+            <div class="form-field">
+                <label for="didascalia">Didascalia della foto</label>
+                <input type="text" id="didascalia" name="didascalia" maxlength="200" value="{{ r.didascalia }}">
+            </div>
+            <label class="rit-spunta"><input type="checkbox" name="visibile_giocatrice" value="1" {% if r.visibile_giocatrice %}checked{% endif %}> Visibile ai giocatori</label>
+            <label class="rit-spunta" id="togli-foto" {% if not r.immagine_id %}hidden{% endif %}><input type="checkbox" name="togli_foto" value="1"> Togli la foto</label>
+        </div>
+
+        <div class="editor-toolbar rit-barra" role="toolbar" aria-label="Strumenti per il testo">
+            <button type="button" class="editor-btn editor-btn--censura" data-fai="censura" title="Copre il testo selezionato, o lo scopre se è già coperto (Ctrl+M). Vale in tutti i campi">Censura</button>
+            <span class="editor-toolbar__sep"></span>
+            <button type="button" class="editor-btn" data-attorno="**" title="Grassetto (Ctrl+B)">Grassetto</button>
+            <button type="button" class="editor-btn editor-btn--italic" data-attorno="*" title="Corsivo (Ctrl+I)">Corsivo</button>
+            <span class="editor-toolbar__sep"></span>
+            <button type="button" class="editor-btn" data-riga="## " title="Titolo di sezione">Titolo</button>
+            <button type="button" class="editor-btn" data-riga="- " title="Elenco puntato">Elenco</button>
+            <button type="button" class="editor-btn" data-riga="> " title="Nota scritta a margine">Nota</button>
+            <button type="button" class="editor-btn" data-blocco="---" title="Linea di separazione">Linea</button>
+            <span class="editor-toolbar__sep"></span>
+            <select id="sezioni" class="editor-btn" aria-label="Inserisci una sezione pronta">
+                <option value="">+ Sezione</option>
+                {% for s in ('Descrizione', 'Circostanze del ritrovamento', 'Effetti osservati', 'Registro dei test', 'Addendum') %}<option>{{ s }}</option>{% endfor %}
+            </select>
+        </div>
+        <textarea id="fascicolo" name="fascicolo" class="editor-textarea rit-testo" aria-label="Testo del fascicolo" placeholder="Il rapporto completo. Seleziona una parte e premi Censura per coprirla.">
+{{ r.fascicolo }}</textarea>
+        <div class="editor-footer">
+            <button type="submit" class="btn">Salva</button>
+            <a class="btn btn--ghost" href="{{ url_for('ritrovamenti.fascicolo', ritrovamento_id=r.id) if r.id else url_for('ritrovamenti.registro') }}">Annulla</a>
+            <span id="stato" class="editor-save-stato" role="status"></span>
+        </div>
+    </form>
+    <section class="rit-anteprima" aria-label="Anteprima">
+        <div class="rit-anteprima__viste" role="group" aria-label="Chi guarda">
+            <button type="button" class="btn btn--piccolo" data-vista="giocatrice" aria-pressed="true">Come lo vedono loro</button>
+            <button type="button" class="btn btn--piccolo btn--ghost" data-vista="master" aria-pressed="false">Come lo vedi tu</button>
+        </div>
+        <p id="nascosto" class="tenue" hidden>Per ora è nascosto: lo vedranno così quando lo rendi visibile.</p>
+        <div id="anteprima"></div>
+    </section>
+</div>
+<script src="{{ url_for('static', filename='ritrovamenti.js') }}"></script>
+{% endif %}
+{% endblock %}

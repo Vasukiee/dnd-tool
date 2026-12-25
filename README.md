@@ -72,11 +72,12 @@ La sidebar sinistra dà accesso a:
 
 - **Sommario** — statistiche rapide e ultimi eventi
 - **Personaggi** — schede NPC con tutti i campi (incluso livello Oripatia)
-- **Fazioni**, **Luoghi**, **Incarichi** — cataloghi con form di modifica
+- **Fazioni**, **Luoghi**, **Incarichi** — cataloghi con form di modifica. Un luogo ha le fazioni
+  presenti; un incarico i soggetti coinvolti e gli episodi in cui si svolge
 - **Indagini** — prove, quesiti e bivi da giocare con il gruppo (vedi sotto)
 - **Cronaca** — log delle sessioni
-- **Verità accertate** — fatti di lore scoperti, slegati da una singola quest
-- **Il Soggetto** — scheda del personaggio giocante
+- **Ritrovamenti** — gli oggetti trovati, ognuno con il suo fascicolo (vedi sotto)
+- **Soggetti** — schede dei personaggi giocanti, con le fazioni di appartenenza
 - **Copioni** — script delle sessioni in markdown
 - **Audio** — tracce YouTube collegate a location e quest
 
@@ -150,6 +151,22 @@ lo schermo intero.
   il browser può sospenderla e lo stream si blocca.
 - Il titolo dell'indagine si vede sul sipario: niente spoiler lì.
 
+## Ritrovamenti
+
+Un registro di oggetti: anteprima, nome e descrizione breve. Aprendone uno si legge il suo
+fascicolo. In vista Master *Nuovo ritrovamento* e *Modifica* aprono l'editor, con l'anteprima
+di ciò che vedono i giocatori e di ciò che vedi tu.
+
+- **Censurare**: seleziona il testo, in qualunque campo, e premi *Censura* o `Ctrl+M`. Di nuovo
+  per scoprirlo. Nel testo la censura si scrive `||così||`; se dimentichi di chiuderla resta
+  coperto tutto fino alla fine.
+- **Svelare**: nel fascicolo, in vista Master, un clic sulla barra la toglie per sempre.
+- In vista giocatori il testo coperto non arriva al browser: non si recupera dal codice della
+  pagina. La vista però vale per tutta l'app: finché è attiva quella Master, chiunque guardi lo
+  schermo legge tutto. Per scrivere o svelare, non condividere questa finestra.
+- **Visibile ai giocatori**: un oggetto nuovo nasce nascosto. Finché lo è non compare in
+  elenco, in cronaca né nel conto del sommario.
+
 ## Usare lo script da terminale
 
 Se preferisci non aprire il browser per aggiornare il database dopo una sessione:
@@ -166,11 +183,11 @@ python3 aggiorna_sessione.py
 - **Cronaca**: ogni evento sta in un episodio (facoltativo) e in una sessione. Si
   legge come un rapporto post-operazione: a sinistra si sceglie l'episodio, o *Tutte
   le sessioni*; dentro una sessione gli eventi vanno dal primo all'ultimo. A destra ci sono i
-  *Ritrovamenti*: gli oggetti trovati, ciascuno legato al suo evento. Il conto delle sessioni può continuare o
+  *Ritrovamenti*: gli oggetti trovati, ciascuno legato al suo evento; il nome apre il fascicolo. Il conto delle sessioni può continuare o
   ripartire da 1 a ogni episodio. *Sposta sessione* cambia episodio o numero a tutti
   gli eventi di una sessione; eliminare un episodio non elimina i suoi eventi.
-- **Modalità giocatrice**: la dashboard ha un toggle che nasconde NPC, location
-  e quest non ancora sbloccate — utile se la giocatrice può vedere lo schermo.
+- **Vista giocatori**: la dashboard ha un toggle che nasconde NPC, location
+  e quest non ancora sbloccate — utile se i giocatori possono vedere lo schermo.
   Imposta la password master con `python3 imposta_password.py`. Il caricamento dopo
   la password è solo scenico: un clic o un tasto qualsiasi lo saltano.
 - **Colori**: la voce *Colori* in alto a destra offre tre temi pronti (Terminale,
@@ -184,9 +201,9 @@ python3 aggiorna_sessione.py
 - **Movimento del sommario**: *Ferma il menu*, in alto, blocca le tessere che seguono
   il mouse. La scelta resta salvata nel browser.
 - **Rete dei personaggi**: nella scheda di un personaggio compare chi ha in comune
-  con lui fazione, luogo o incarichi, fino a nove nomi. Si aggiorna da sola; fermati
+  con lui fazione o luogo, fino a nove nomi. Si aggiorna da sola; fermati
   su un nome per leggere il motivo, cliccalo per aprirne la scheda. In vista
-  giocatrice mostra solo i personaggi già visibili.
+  giocatori mostra solo i personaggi già visibili.
 - **Senza rete**: caratteri e immagini sono dentro il progetto. Servono internet
   solo i video di YouTube della pagina Audio.
 - **Copioni ed episodi**: ce n'è uno per sessione, raggruppati per episodio. *Nuovo

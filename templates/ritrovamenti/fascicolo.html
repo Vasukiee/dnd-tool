@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}{{ r.titolo }} — Ritrovamenti{% endblock %}
+{% block content %}
+{% set bozza = False %}
+<div class="rit-azioni">
+    <a class="btn btn--ghost" href="{{ url_for('ritrovamenti.registro') }}">Tutti i ritrovamenti</a>
+    {% if not modalita_giocatrice %}
+    <a class="btn" href="{{ url_for('ritrovamenti.modifica_scheda', ritrovamento_id=r.id) }}">Modifica</a>
+    <form method="post" action="{{ url_for('ritrovamenti.mostra', ritrovamento_id=r.id) }}">
+        <input type="hidden" name="visibile" value="{{ 0 if r.visibile_giocatrice else 1 }}">
+        <button type="submit" class="btn btn--ghost">{{ 'Nascondi ai giocatori' if r.visibile_giocatrice else 'Mostra ai giocatori' }}</button>
+    </form>
+    <form method="post" action="{{ url_for('ritrovamenti.elimina', ritrovamento_id=r.id) }}" onsubmit="return confirm('Eliminare questo ritrovamento e il suo fascicolo?');">
+        <input type="hidden" name="da" value="registro">
+        <button type="submit" class="btn btn--danger">Elimina</button>
+    </form>
+    <p class="tenue">{{ 'I giocatori lo vedono, con le censure.' if r.visibile_giocatrice else 'Nascosto: per ora lo vedi solo tu.' }} Un clic su una censura la toglie.</p>
+    {% endif %}
+</div>
+{% include "ritrovamenti/_foglio.html" %}
+
+{% if not modalita_giocatrice %}
+<script>
+(function () {
+    async function svela(el) {
+        if (!confirm("Svelare questo testo? I giocatori potranno leggerlo.")) return;
+        try {
+            const r = await fetch("{{ url_for('ritrovamenti.svela', ritrovamento_id=r.id) }}", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ campo: el.dataset.campo, indice: Number(el.dataset.indice), versione: el.dataset.versione }),
+            });
+            if (r.ok) location.reload();
+            else alert((await r.json()).errore);
+        } catch (_) {
+            alert("Non riesco a salvare: controlla che l'app sia ancora aperta.");
+        }
+    }
+    document.querySelectorAll(".censura[data-campo]").forEach((el) => {
+        el.addEventListener("click", () => svela(el));
+        el.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); svela(el); }
+        });
+    });
+})();
+</script>
+{% endif %}
+{% endblock %}

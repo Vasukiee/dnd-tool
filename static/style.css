@@ -98,7 +98,7 @@ a:hover { text-decoration: underline; }
 [data-e="audio"] { --emblema: url(/static/emblemi/audio.svg); }
 [data-e="quest"] { --emblema: url(/static/emblemi/quest.svg); }
 [data-e="eventi"] { --emblema: url(/static/emblemi/eventi.svg); }
-[data-e="fatti"] { --emblema: url(/static/emblemi/fatti.svg); }
+[data-e="ritrovamenti"] { --emblema: url(/static/emblemi/ritrovamenti.svg); }
 [data-e="pg"] { --emblema: url(/static/emblemi/pg.svg); }
 [data-e="npc"] { --emblema: url(/static/emblemi/npc.svg); }
 [data-e="fazioni"] { --emblema: url(/static/emblemi/fazioni.svg); }
@@ -520,14 +520,15 @@ a.related-item:hover::before, .related-item:has(.related-item__link:hover)::befo
 .ritrovamenti h3 b { font-size: 1.9rem; line-height: 1; color: var(--segnale); }
 .ritrovamenti ul { margin: 0; padding: 0; list-style: none; }
 .ritrovamenti li { position: relative; border-top: 1px solid color-mix(in srgb, var(--bone) 17%, transparent); }
-.ritrovamenti li a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 10px 16px 34px; color: var(--bone); }
-.ritrovamenti li a:hover { text-decoration: none; background: color-mix(in srgb, var(--bone) 9%, transparent); }
+.ritrovamenti__voce { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 10px 16px; }
+.ritrovamenti li:has(details) .ritrovamenti__voce { padding-bottom: 34px; }
+.ritrovamenti li a { color: var(--bone); }
 .ritrovamenti strong { font: 600 1.12rem/1.25 var(--font-display); overflow-wrap: anywhere; }
 .ritrovamenti li b { font: 600 1rem/1.4 var(--font-display); color: var(--gold-bright); }
-.ritrovamenti li span { grid-column: 1 / -1; font-size: 0.92rem; color: var(--bone-dim); }
+.ritrovamenti__voce > span { grid-column: 1 / -1; font-size: 0.92rem; color: var(--bone-dim); }
 .ritrovamenti li summary { position: absolute; left: 0; bottom: 0; padding: 4px 16px 9px; font-size: 0.88rem; color: var(--gold-bright); cursor: pointer; }
 .ritrovamenti li summary:hover { text-decoration: underline; }
-.ritrovamenti li:has([open]) a { padding-bottom: 10px; }
+.ritrovamenti li:has([open]) .ritrovamenti__voce { padding-bottom: 10px; }
 .ritrovamenti .numero { display: block; padding: 0; }
 .ritrovamenti .numero[open] { padding: 4px 16px 14px; }
 .ritrovamenti > .numero { padding: 12px 16px 16px; border-top: 1px solid color-mix(in srgb, var(--bone) 17%, transparent); }
@@ -1545,3 +1546,119 @@ a.related-item:hover::before, .related-item:has(.related-item__link:hover)::befo
     .editor-pane--preview { display: none; }
     .editor-textarea { min-height: 60vh; }
 }
+
+/* ---------- Ritrovamenti ---------- */
+/* La barra è fatta di █, così resta tale se la si copia; qui si disegna più bassa delle righe */
+.censura { --barra: #000; color: transparent; background: linear-gradient(var(--barra), var(--barra)) center / 100% 84% no-repeat; overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+/* il blocco è molto più largo delle lettere: si rimpicciolisce */
+.censura:not(.censura--letta) { font: 400 0.68em/1 var(--font-body); font-stretch: normal; vertical-align: 0.13em; background-size: 100% 100%; }
+.censura::selection { color: transparent; background: var(--barra); }
+/* la vista Master legge cosa c'è sotto */
+.censura--letta { padding: 0 3px; color: var(--bone); }
+.censura--letta::selection { color: var(--ink); background: var(--bone); }
+.censura[data-campo] { cursor: pointer; }
+.censura[data-campo]:hover { --barra: var(--rust); }
+
+.rit-registro { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.rit-voce { display: grid; grid-template-columns: 148px minmax(0, 1fr) auto; min-height: 118px; color: var(--bone); background: var(--trama) right bottom no-repeat, var(--vetro); box-shadow: var(--ombra); }
+.rit-voce:hover { text-decoration: none; box-shadow: var(--ombra), -7px 0 0 var(--segnale); }
+.rit-voce__foto { position: relative; display: grid; place-items: center; padding: 10px; overflow: hidden; text-align: center; font-size: 0.88rem; line-height: 1.25; color: var(--bone-dim); background: var(--incavo); }
+.rit-voce__foto img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.rit-voce__testo { display: flex; flex-direction: column; justify-content: center; min-width: 0; padding: 14px 20px 16px; overflow-wrap: anywhere; }
+.rit-voce__testo small { font-size: 0.92rem; color: var(--bone-dim); }
+.rit-voce__testo small b { margin-right: 12px; font: 600 1rem var(--font-display); color: var(--gold-bright); font-variant-numeric: tabular-nums; }
+.rit-voce__testo strong { margin: 2px 0 4px; font: 700 1.75rem/1.05 var(--font-display); font-stretch: 70%; }
+.rit-voce__testo > span { max-width: 85ch; }
+.rit-voce__lato { display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; padding: 14px 18px; }
+.rit-voce__apri { margin-top: auto; font: 600 1.05rem var(--font-display); color: var(--gold-bright); }
+
+.rit-azioni { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; max-width: 1120px; margin: 0 auto 22px; }
+.rit-azioni p { flex-basis: 100%; margin: 0; }
+/* Il fascicolo: una scheda di terminale. Le sezioni hanno la stessa testata dei verbali in cronaca */
+.rit-scheda { container-type: inline-size; max-width: 1120px; margin: 0 auto; background: var(--vetro); box-shadow: var(--ombra); }
+.rit-scheda__testa { display: flex; align-items: stretch; min-height: 46px; background: var(--trama) right bottom no-repeat, color-mix(in srgb, var(--ink), #000 25%); font: 600 1.1rem var(--font-display); white-space: nowrap; }
+.rit-scheda__testa b { display: grid; place-items: center; padding: 0 30px 2px 20px; font-weight: 700; font-size: 1.7rem; font-stretch: 68%; font-variant-numeric: tabular-nums; color: var(--su-pieno); background: var(--pieno); clip-path: polygon(0 0, 100% 0, calc(100% - 16px) 100%, 0 100%); }
+.rit-scheda__testa p { align-self: center; min-width: 0; margin: 0; padding: 0 14px; overflow: hidden; text-overflow: ellipsis; }
+.rit-scheda__stato { display: grid; place-items: center; margin-left: auto; padding: 0 20px 2px 34px; color: var(--ink); background: var(--segnale); clip-path: polygon(16px 0, 100% 0, 100% 100%, 0 100%); }
+.rit-scheda__stato[data-stato="Declassificato"] { background: var(--verdigris-bright); }
+.rit-scheda__stato[data-stato="In analisi"] { background: var(--bone-dim); }
+.rit-scheda__titolo { padding: 26px 28px 24px; }
+.rit-scheda h1 { margin: 0 0 0 -2px; font: 700 clamp(2.4rem, 8cqw, 5rem)/0.98 var(--font-display); font-stretch: 62%; overflow-wrap: anywhere; text-shadow: var(--ombra-testo); }
+.rit-scheda__titolo p { max-width: 75ch; margin: 12px 0 0; font-size: 1.12rem; overflow-wrap: anywhere; }
+.rit-scheda__corpo { display: grid; grid-template-columns: minmax(0, 1fr) 330px; align-items: start; gap: 26px; padding: 0 28px 34px; }
+.rit-scheda__lato { order: 1; background: var(--incavo); }
+.rit-scheda figure { margin: 0; }
+.rit-mirino { position: relative; padding: 14px; }
+.rit-mirino img { display: block; width: 100%; max-height: 440px; object-fit: contain; }
+/* i quattro angoli dell'inquadratura */
+.rit-mirino::after { content: ""; position: absolute; inset: 5px; pointer-events: none; --a: linear-gradient(var(--gold), var(--gold)); background: var(--a) 0 0 / 22px 2px, var(--a) 0 0 / 2px 22px, var(--a) 100% 0 / 22px 2px, var(--a) 100% 0 / 2px 22px, var(--a) 0 100% / 22px 2px, var(--a) 0 100% / 2px 22px, var(--a) 100% 100% / 22px 2px, var(--a) 100% 100% / 2px 22px; background-repeat: no-repeat; }
+.rit-scheda figcaption { padding: 4px 16px 14px; font-size: 0.93rem; line-height: 1.4; color: var(--bone-dim); overflow-wrap: anywhere; }
+.rit-scheda dl { margin: 0; }
+.rit-scheda dl div { padding: 9px 16px 11px; }
+.rit-scheda dl div + div, .rit-scheda figure + dl { border-top: 1px solid color-mix(in srgb, var(--bone) 17%, transparent); }
+.rit-scheda dt { font-size: 0.9rem; color: var(--bone-dim); }
+.rit-scheda dd { margin: 0; font: 600 1.2rem/1.25 var(--font-display); overflow-wrap: anywhere; }
+.rit-scheda__testo { counter-reset: sezione; min-width: 0; font-size: 1.02rem; line-height: 1.65; overflow-wrap: anywhere; }
+.rit-scheda__testo > :first-child { margin-top: 0; }
+.rit-scheda__testo > :last-child { margin-bottom: 0; }
+.rit-scheda__testo h2 { counter-increment: sezione; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; margin: 30px 0 14px; font: 600 1.22rem/1.2 var(--font-display); background: color-mix(in srgb, var(--bone) 13%, transparent); }
+.rit-scheda__testo h2::before { content: counter(sezione, decimal-leading-zero); align-self: stretch; display: grid; place-items: center; margin-right: 12px; padding: 4px 22px 6px 12px; font: 700 1.45rem/1 var(--font-display); font-stretch: 66%; color: var(--su-pieno); background: var(--pieno); clip-path: polygon(0 0, 100% 0, calc(100% - 11px) 100%, 0 100%); }
+.rit-scheda__testo :is(h1, h3, h4, h5, h6) { margin: 24px 0 8px; font: 600 1.2rem/1.2 var(--font-display); color: var(--gold-bright); text-shadow: none; }
+.rit-scheda__testo p { margin: 0 0 13px; }
+.rit-scheda__testo ul, .rit-scheda__testo ol { margin: 0 0 13px; padding-left: 24px; }
+.rit-scheda__testo li::marker { color: var(--gold-bright); }
+.rit-scheda__testo hr { margin: 24px 0; border: 0; border-top: 1px solid color-mix(in srgb, var(--bone) 30%, transparent); }
+.rit-scheda__testo blockquote { margin: 18px 0; padding: 9px 16px 10px; background: linear-gradient(90deg, color-mix(in srgb, var(--segnale) 40%, transparent), color-mix(in srgb, var(--segnale) 8%, transparent)); box-shadow: inset 4px 0 0 var(--segnale); }
+.rit-scheda__testo blockquote p:last-child { margin: 0; }
+@container (max-width: 760px) {
+    .rit-scheda__titolo { padding: 20px 20px 18px; }
+    .rit-scheda__corpo { grid-template-columns: minmax(0, 1fr); padding: 0 20px 26px; }
+    .rit-scheda__lato { order: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+    .rit-scheda figure + dl { border-top: 0; }
+    .rit-mirino img { max-height: 320px; }
+}
+@container (max-width: 430px) {
+    .rit-scheda__testa p { display: none; }
+}
+
+.rit-editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 26px; }
+.rit-modulo { min-width: 0; }
+.rit-modulo__campi { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: 14px 18px; margin-bottom: 20px; padding: 20px 22px; background: var(--vetro); box-shadow: var(--ombra); }
+.rit-modulo__largo { grid-column: 1 / -1; }
+.rit-modulo .form-field textarea { min-height: 62px; }
+.rit-spunta { display: flex; align-items: center; gap: 9px; }
+.rit-spunta[hidden] { display: none; }
+.rit-barra { position: sticky; top: 0; z-index: 2; }
+.rit-barra .editor-btn { font-size: 0.86rem; letter-spacing: 0; color: var(--bone); }
+.rit-barra select.editor-btn option { color: var(--bone); background: var(--ink-raised); }
+.rit-barra .editor-btn--censura { color: var(--bone); background: #000; border-color: var(--bone-dim); }
+.rit-testo { display: block; width: 100%; height: 56vh; min-height: 320px; resize: vertical; border: 1px solid var(--ink-line); font-size: 0.95rem; word-break: normal; }
+.rit-testo:focus { border-color: var(--gold); }
+.rit-modulo .editor-save-stato { font-size: 0.95rem; }
+.rit-anteprima { position: sticky; top: 0; max-height: calc(100dvh - 90px); overflow-y: auto; scrollbar-width: thin; }
+.rit-anteprima__viste { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+@media (max-width: 1100px) {
+    .rit-editor { grid-template-columns: minmax(0, 1fr); }
+    .rit-anteprima { position: static; max-height: none; }
+}
+@media (max-width: 640px) {
+    .rit-voce { grid-template-columns: 96px minmax(0, 1fr); }
+    .rit-voce__testo { padding: 12px 14px; }
+    .rit-voce__testo strong { font-size: 1.4rem; }
+    .rit-voce__lato { grid-column: 1 / -1; flex-direction: row; align-items: center; padding: 8px 14px 10px; }
+    .rit-voce__apri { margin: 0 0 0 auto; }
+    .rit-modulo__campi { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---------- Collegamenti ---------- */
+.scelte { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.scelte legend { padding: 0; }
+.scelte p { margin: 0; }
+.scelte label { position: relative; margin: 0; font-size: 1rem; color: var(--bone); cursor: pointer; }
+.scelte input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.scelte span { display: block; padding: 6px 13px 7px; overflow-wrap: anywhere; background: var(--incavo); box-shadow: inset 0 0 0 1px var(--ink-line); }
+.scelte label:hover span { box-shadow: inset 0 0 0 1px var(--bone-dim); }
+.scelte input:checked + span { color: var(--su-pieno); background: var(--pieno); box-shadow: inset 4px 0 0 var(--segnale); }
+.scelte input:focus-visible + span { outline: 2px solid var(--gold); outline-offset: 2px; }
+.collegati { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
+.rapporto__incarichi { margin-top: 16px; }

@@ -15,7 +15,7 @@
     {% for f in fazioni_list %}
     <div class="card" data-lettera="{{ f.nome[:1] }}">
         <h3 class="card__title"><a href="{{ url_for('dettaglio_fazione', fazione_id=f.id) }}">{{ f.nome }}</a></h3>
-        <p class="card__subtitle">{{ f.nome_popolare or '' }} {% if f.territorio %}· {{ f.territorio }}{% endif %}</p>
+        <p class="card__subtitle">{{ f.territorio }}</p>
         {% if f.ideologia %}<p class="card__desc">{{ f.ideologia }}</p>{% endif %}
         <div class="card__footer">
             <span class="tag tag--{{ f.relazione_pg }}">{{ f.relazione_pg }}</span>

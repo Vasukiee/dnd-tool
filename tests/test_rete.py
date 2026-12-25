@@ -6,16 +6,16 @@ import rete
 def test_legami_ricavati_da_cio_che_condividono():
     irene = {"id": 1, "fazione_id": 7, "location_attuale_id": 3}
     altri = [irene, {"id": 2, "nome": "Dario", "fazione_id": 7, "location_attuale_id": 3, "stato": "vivo"},
-             {"id": 3, "nome": "Elina", "fazione_id": None, "location_attuale_id": None, "stato": "vivo"},
+             {"id": 3, "nome": "Elina", "fazione_id": None, "location_attuale_id": 3, "stato": "vivo"},
              {"id": 4, "nome": "Kal'tsit", "fazione_id": 9, "location_attuale_id": 4, "stato": "vivo"}]
-    legami = rete.legami(irene, altri, {1: {"Le sparizioni"}, 3: {"Le sparizioni", "Altro"}, 4: {"Altro"}})
+    legami = rete.legami(irene, altri)
     assert [(n["id"], n["motivi"]) for n in legami] == [
-        (2, ["stessa fazione", "stesso luogo"]), (3, ["Le sparizioni"])]      # prima chi ne ha di più
+        (2, ["stessa fazione", "stesso luogo"]), (3, ["stesso luogo"])]      # prima chi ne ha di più
 
 
 def test_chi_non_ha_nulla_in_comune_non_ha_legami():
     solo = {"id": 1, "fazione_id": None, "location_attuale_id": None}
-    assert rete.legami(solo, [solo, {"id": 2, "nome": "X", "fazione_id": None, "location_attuale_id": None}], {}) == []
+    assert rete.legami(solo, [solo, {"id": 2, "nome": "X", "fazione_id": None, "location_attuale_id": None}]) == []
 
 
 def test_disposizione_dentro_il_disegno():

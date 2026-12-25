@@ -8,13 +8,14 @@ from itertools import groupby
 import db
 import copioni
 import cronaca
+import fascicoli
 import indagini_partita
 import indagini_web
 import rete
+import ritrovamenti_web
 import indagini_web_scene  # noqa: F401  (aggiunge le sue pagine al blueprint)
 
 app = Flask(__name__)
-app.secret_key = "campagna-locale-non-serve-sicurezza-vera"
 
 # Un campo mai compilato è vuoto: nei moduli "None" finirebbe salvato come testo.
 # Nei dati più vecchi è già successo, quindi anche il testo "None" si legge vuoto
@@ -25,6 +26,7 @@ if not os.environ.get("CAMPAGNA_DB"):
 
 # Aggiunge le tabelle introdotte dagli aggiornamenti; i dati restano intatti
 db.applica_schema()
+app.secret_key = db.chiave_segreta()
 
 # reset a True a ogni avvio del processo
 modalita_giocatrice_attiva = True
@@ -46,6 +48,16 @@ def _int_or_none(value):
         return None
 
 
+def _scelti(campo):
+    """Gli id spuntati in un elenco di scelte (vedi _moduli.html)."""
+    return [i for i in map(_int_or_none, request.form.getlist(campo)) if i and 0 < i < 2 ** 63]
+
+
+def _solo_visibili(elenco):
+    """In vista giocatori toglie ciò che non è ancora stato mostrato."""
+    return [e for e in elenco if e["visibile_giocatrice"] or not modalita_giocatrice_attiva]
+
+
 def _kwargs_da_form(form, campi):
     kwargs = {}
     for campo in campi:
@@ -57,6 +69,7 @@ def _kwargs_da_form(form, campi):
 # Il blueprint non può importare app (gira come __main__): legge la modalità da qui
 app.config["MODALITA_GIOCATRICE"] = lambda: modalita_giocatrice_attiva
 app.register_blueprint(indagini_web.blueprint)
+app.register_blueprint(ritrovamenti_web.blueprint)
 
 SESSIONE_TEMPLATE_NUMERO = 0
 
@@ -222,16 +235,16 @@ def dettaglio_npc(npc_id):
         flash("Questo personaggio non è ancora disponibile.")
         return redirect(url_for("lista_npc"))
     tutti = [n for n in db.get_all_npc_full() if n.get("visibile_giocatrice") or not modalita_giocatrice_attiva]
-    legami = rete.disegna(npc, tutti, db.get_incarichi_per_npc(solo_visibili=modalita_giocatrice_attiva))
+    legami = rete.disegna(npc, tutti)
     return render_template("npc_dettaglio.html", active="npc", npc=npc, legami=legami,
-                           elenco=[(n["id"], n["nome"], n["ruolo"]) for n in tutti])
+                           elenco=[(n["id"], n["nome"], n["fazione_nome"]) for n in tutti])
 
 
 @app.route("/npc/nuovo", methods=["GET", "POST"])
 def nuovo_npc():
     if request.method == "POST":
         kwargs = _kwargs_da_form(request.form, [
-            "ruolo", "stato", "relazione_pg", "descrizione_breve", "note_caratteriali", "note"
+            "stato", "relazione_pg", "descrizione_breve", "note_caratteriali", "note"
         ])
         if request.form.get("fazione_id"):
             kwargs["fazione_id"] = int(request.form["fazione_id"])
@@ -259,7 +272,7 @@ def edita_npc(npc_id):
 
     if request.method == "POST":
         kwargs = _kwargs_da_form(request.form, [
-            "ruolo", "stato", "relazione_pg", "descrizione_breve", "note_caratteriali", "note"
+            "stato", "relazione_pg", "descrizione_breve", "note_caratteriali", "note"
         ])
         kwargs["fazione_id"] = _int_or_none(request.form.get("fazione_id"))
         kwargs["location_attuale_id"] = _int_or_none(request.form.get("location_attuale_id"))
@@ -304,6 +317,7 @@ def dettaglio_fazione(fazione_id):
     if not fazione:
         flash("Fazione non trovata.")
         return redirect(url_for("lista_fazioni"))
+    fazione["membri"], fazione["luoghi"] = _solo_visibili(fazione["membri"]), _solo_visibili(fazione["luoghi"])
     return render_template("fazioni_dettaglio.html", active="fazioni", fazione=fazione,
                            elenco=[(f["id"], f["nome"], f["relazione_pg"]) for f in db.get_all_fazioni_full()])
 
@@ -311,7 +325,7 @@ def dettaglio_fazione(fazione_id):
 @app.route("/fazioni/nuova", methods=["GET", "POST"])
 def nuova_fazione():
     if request.method == "POST":
-        kwargs = _kwargs_da_form(request.form, ["nome_popolare", "ideologia", "territorio", "stato_attuale", "note"])
+        kwargs = _kwargs_da_form(request.form, ["ideologia", "territorio", "stato_attuale", "note"])
         kwargs["relazione_pg"] = request.form.get("relazione_pg", "neutrale")
         kwargs["attiva"] = int(request.form.get("attiva", 1))
         db.upsert_fazione(request.form["nome"], **kwargs)
@@ -328,7 +342,7 @@ def edita_fazione(fazione_id):
         return redirect(url_for("lista_fazioni"))
 
     if request.method == "POST":
-        kwargs = _kwargs_da_form(request.form, ["nome_popolare", "ideologia", "territorio", "stato_attuale", "note"])
+        kwargs = _kwargs_da_form(request.form, ["ideologia", "territorio", "stato_attuale", "note"])
         kwargs["relazione_pg"] = request.form.get("relazione_pg", "neutrale")
         kwargs["attiva"] = int(request.form.get("attiva", 1))
         db.upsert_fazione(request.form["nome"], **kwargs)
@@ -367,6 +381,8 @@ def dettaglio_location(location_id):
     if modalita_giocatrice_attiva and not location.get("visibile_giocatrice"):
         flash("Questo luogo non è ancora disponibile.")
         return redirect(url_for("lista_locations"))
+    location["npc_presenti"] = _solo_visibili(location["npc_presenti"])
+    location["quest_collegate"] = _solo_visibili(location["quest_collegate"])
     return render_template("locations_dettaglio.html", active="locations", location=location,
                            elenco=[(l["id"], l["nome"], l["tipo"]) for l in db.get_all_locations_full()
                                    if l.get("visibile_giocatrice") or not modalita_giocatrice_attiva])
@@ -376,9 +392,7 @@ def dettaglio_location(location_id):
 def nuova_location():
     if request.method == "POST":
         kwargs = _kwargs_da_form(request.form, ["tipo", "descrizione_breve", "stato_attuale", "note"])
-        if request.form.get("fazione_controllante_id"):
-            kwargs["fazione_controllante_id"] = int(request.form["fazione_controllante_id"])
-        db.upsert_location(request.form["nome"], **kwargs)
+        db.imposta_collegati("locations_fazioni", db.upsert_location(request.form["nome"], **kwargs), _scelti("fazioni"))
         flash(f"Luogo '{request.form['nome']}' salvato.")
         return redirect(url_for("lista_locations"))
 
@@ -395,8 +409,7 @@ def edita_location(location_id):
 
     if request.method == "POST":
         kwargs = _kwargs_da_form(request.form, ["tipo", "descrizione_breve", "stato_attuale", "note"])
-        kwargs["fazione_controllante_id"] = _int_or_none(request.form.get("fazione_controllante_id"))
-        db.upsert_location(request.form["nome"], **kwargs)
+        db.imposta_collegati("locations_fazioni", db.upsert_location(request.form["nome"], **kwargs), _scelti("fazioni"))
         flash(f"Luogo '{request.form['nome']}' aggiornato.")
         return redirect(url_for("dettaglio_location", location_id=location_id))
 
@@ -427,7 +440,8 @@ def lista_quest():
     quest_list = db.get_all_quest_full()
     if modalita_giocatrice_attiva:
         quest_list = [q for q in quest_list if q.get("visibile_giocatrice")]
-    return render_template("quest_lista.html", active="quest", quest_list=quest_list)
+    return render_template("quest_lista.html", active="quest", quest_list=quest_list,
+                           episodi=db.get_collegati("quest_episodi"))
 
 
 @app.route("/quest/<int:quest_id>")
@@ -444,6 +458,11 @@ def dettaglio_quest(quest_id):
                                    if q.get("visibile_giocatrice") or not modalita_giocatrice_attiva])
 
 
+def _collega_quest(quest_id):
+    db.imposta_collegati("quest_pg", quest_id, _scelti("soggetti"))
+    db.imposta_collegati("quest_episodi", quest_id, _scelti("episodi"))
+
+
 @app.route("/quest/nuova", methods=["GET", "POST"])
 def nuova_quest():
     if request.method == "POST":
@@ -457,11 +476,13 @@ def nuova_quest():
         if request.form.get("sessione_fine"):
             kwargs["sessione_fine"] = int(request.form["sessione_fine"])
         quest_id = db.upsert_quest(request.form["nome"], **kwargs)
+        _collega_quest(quest_id)
         flash(f"Incarico '{request.form['nome']}' salvato.")
         return redirect(url_for("dettaglio_quest", quest_id=quest_id))
 
     locations = db.get_all_locations()
-    return render_template("quest_form.html", active="quest", quest=None, locations=locations)
+    return render_template("quest_form.html", active="quest", quest=None, locations=locations,
+                           soggetti=db.get_all_pg(), episodi=db.get_all_episodi())
 
 @app.route("/quest/<int:quest_id>/edita", methods=["GET", "POST"])
 def edita_quest(quest_id):
@@ -478,11 +499,13 @@ def edita_quest(quest_id):
         kwargs["sessione_inizio"] = _int_or_none(request.form.get("sessione_inizio"))
         kwargs["sessione_fine"] = _int_or_none(request.form.get("sessione_fine"))
         db.aggiorna_quest(quest_id, request.form["nome"], **kwargs)
+        _collega_quest(quest_id)
         flash(f"Incarico '{request.form['nome']}' aggiornato.")
         return redirect(url_for("dettaglio_quest", quest_id=quest_id))
 
     locations = db.get_all_locations()
-    return render_template("quest_form.html", active="quest", quest=quest, locations=locations)
+    return render_template("quest_form.html", active="quest", quest=quest, locations=locations,
+                           soggetti=db.get_all_pg(), episodi=db.get_all_episodi())
 
 
 @app.route("/quest/<int:quest_id>/elimina", methods=["POST"])
@@ -499,38 +522,6 @@ def elimina_quest(quest_id):
 def quest_toggle_visibile(quest_id):
     db.set_quest_visibile(quest_id, not db.get_quest_visibile(quest_id))
     return redirect(url_for("lista_quest"))
-
-
-@app.route("/quest/<int:quest_id>/collega-npc", methods=["GET", "POST"])
-def collega_npc_quest(quest_id):
-    quest = db.get_quest_full(quest_id)
-    if not quest:
-        flash("Incarico non trovato.")
-        return redirect(url_for("lista_quest"))
-
-    if request.method == "POST":
-        npc_id = int(request.form["npc_id"])
-        ruolo = request.form.get("ruolo_nella_quest", "").strip() or None
-        db.link_npc_quest(quest_id, npc_id, ruolo_nella_quest=ruolo)
-        flash("Personaggio collegato all'incarico.")
-        return redirect(url_for("dettaglio_quest", quest_id=quest_id))
-
-    npc_list = db.get_all_npc_full()
-    return render_template("quest_collega_npc.html", active="quest", quest=quest, npc_list=npc_list)
-
-
-@app.route("/quest/<int:quest_id>/scollega-npc/<int:npc_id>", methods=["POST"])
-def scollega_npc_da_quest(quest_id, npc_id):
-    db.unlink_npc_quest(quest_id, npc_id)
-    flash("Collegamento rimosso.")
-    return redirect(url_for("dettaglio_quest", quest_id=quest_id))
-
-
-@app.route("/npc/<int:npc_id>/scollega-quest/<int:quest_id>", methods=["POST"])
-def scollega_quest_da_npc(npc_id, quest_id):
-    db.unlink_npc_quest(quest_id, npc_id)
-    flash("Collegamento rimosso.")
-    return redirect(url_for("dettaglio_npc", npc_id=npc_id))
 
 
 # --- EVENTI ---
@@ -569,12 +560,18 @@ def lista_eventi():
         eventi = [e for e in eventi if e["episodio_id"] == scelto["id"]]
     sessioni = cronaca.per_sessioni(eventi)
     sigle = cronaca.sigle(sessioni)
-    return render_template("eventi_lista.html", active="eventi", archivio=archivio, scelto=scelto, episodi=episodi,
-                           sessioni=sessioni, sigle=sigle,
-                           ritrovamenti=[r for r in db.get_all_ritrovamenti() if r["evento_id"] in sigle], quanti=len(eventi),
+    legami = db.get_collegati("quest_episodi")
+    incarichi = [q for q in _solo_visibili(db.get_all_quest_full())
+                 if scelto and any(e["id"] == scelto["id"] for e in legami.get(q["id"], []))]
+    ritrovamenti = fascicoli.elenco_per_vista(db.get_all_ritrovamenti(), modalita_giocatrice_attiva)
+    pagina = render_template("eventi_lista.html", active="eventi", archivio=archivio, scelto=scelto, episodi=episodi,
+                           sessioni=sessioni, sigle=sigle, incarichi=incarichi,
+                           ritrovamenti=[r for r in ritrovamenti if r["evento_id"] in sigle], quanti=len(eventi),
                            ultima=max((e["data_inserimento"] or "" for e in eventi), default=""),
                            prossimo=episodi[0]["numero"] + 1 if episodi else 1, data_breve=cronaca.data_breve,
                            copioni_aperti={s["codice"] for s in _copioni_visibili()}, codice=copioni.codice)
+    # Il tasto indietro non deve riproporre la cronaca della vista Master
+    return pagina, {"Cache-Control": "no-store"}
 
 
 def _salva_evento(salva, messaggio):
@@ -697,6 +694,9 @@ def elimina_episodio(episodio_id):
 @app.route("/eventi/<int:evento_id>/elimina", methods=["POST"])
 def elimina_evento(evento_id):
     evento = db.get_evento(evento_id) or {}
+    if modalita_giocatrice_attiva:      # un rifiuto solo per alcuni svelerebbe i ritrovamenti nascosti
+        flash("Per eliminare un evento serve la vista Master.")
+        return _torna_in_cronaca(evento.get("episodio_id"))
     try:
         db.delete_record("eventi", evento_id)
         flash("Evento eliminato dalla cronaca.")
@@ -705,75 +705,12 @@ def elimina_evento(evento_id):
     return _torna_in_cronaca(evento.get("episodio_id"))
 
 
-def _salva_ritrovamento(salva, messaggio):
-    """Legge il modulo e chiama salva(nome, evento_id)."""
-    nome = request.form.get("nome", "").strip()
-    evento = db.get_evento(_int_or_none(request.form.get("evento_id")))
-    if not nome or evento is None:
-        flash("Servono il nome dell'oggetto e l'evento in cui è stato trovato.")
-        return redirect(url_for("lista_eventi"))
-    salva(nome, evento["id"])
-    flash(messaggio)
-    return _torna_in_cronaca(evento["episodio_id"])
-
-
-@app.route("/ritrovamenti/nuovo", methods=["POST"])
-def nuovo_ritrovamento():
-    return _salva_ritrovamento(db.add_ritrovamento, "Ritrovamento aggiunto.")
-
-
-@app.route("/ritrovamenti/<int:ritrovamento_id>/modifica", methods=["POST"])
-def modifica_ritrovamento(ritrovamento_id):
-    return _salva_ritrovamento(lambda *campi: db.aggiorna_ritrovamento(ritrovamento_id, *campi),
-                               "Ritrovamento aggiornato.")
-
-
-@app.route("/ritrovamenti/<int:ritrovamento_id>/elimina", methods=["POST"])
-def elimina_ritrovamento(ritrovamento_id):
-    trovato = next((r for r in db.get_all_ritrovamenti() if r["id"] == ritrovamento_id), {})
-    db.elimina_ritrovamento(ritrovamento_id)
-    flash("Ritrovamento eliminato.")
-    return _torna_in_cronaca(trovato.get("episodio_id"))
-
-
-# --- FATTI ACCERTATI ---
-
-@app.route("/fatti")
-def lista_fatti():
-    fatti_list = db.get_all_fatti()
-    return render_template("fatti_lista.html", active="fatti", fatti_list=fatti_list)
-
-
-@app.route("/fatti/nuovo", methods=["GET", "POST"])
-def nuovo_fatto():
-    if request.method == "POST":
-        sessione = _int_or_none(request.form.get("sessione"))
-        db.add_fatto_accertato(
-            descrizione=request.form["descrizione"],
-            sessione=sessione,
-            rilevanza=request.form.get("rilevanza", "media"),
-        )
-        flash("Verità accertata registrata.")
-        return redirect(url_for("lista_fatti"))
-    return render_template("fatti_form.html", active="fatti")
-
-
-@app.route("/fatti/<int:fatto_id>/elimina", methods=["POST"])
-def elimina_fatto(fatto_id):
-    try:
-        db.delete_record("fatti_accertati", fatto_id)
-        flash("Verità eliminata dal registro.")
-    except db.EliminazioneBloccata as e:
-        flash(str(e))
-    return redirect(url_for("lista_fatti"))
-
-
 # --- SOGGETTI ---
 
 @app.route("/soggetti")
 def pg_lista_page():
     pgs = db.get_all_pg()
-    return render_template("pg_lista.html", active="pg", pgs=pgs)
+    return render_template("pg_lista.html", active="pg", pgs=pgs, fazioni=db.get_collegati("pg_fazioni"))
 
 
 @app.route("/soggetti/nuovo", methods=["GET", "POST"])
@@ -786,15 +723,15 @@ def nuovo_pg():
             "oripatia_risposta_arti", "oripatia_prognosi", "oripatia_note", "stato",
         ])
         kwargs["sessione_corrente"] = int(request.form.get("sessione_corrente") or 0)
-        kwargs["location_attuale_id"] = _int_or_none(request.form.get("location_attuale_id"))
         kwargs["hp_correnti"] = _int_or_none(request.form.get("hp_correnti"))
         kwargs["hp_massimi"] = _int_or_none(request.form.get("hp_massimi"))
         kwargs["stadio_oripatia"] = max(0, min(4, int(request.form.get("stadio_oripatia") or 0)))
         pg_id = db.crea_pg(**kwargs)
+        db.imposta_collegati("pg_fazioni", pg_id, _scelti("fazioni"))
         flash("Personaggio creato.")
         return redirect(url_for("pg_dettaglio", pg_id=pg_id))
-    locations = db.get_all_locations()
-    return render_template("pg_form.html", active="pg", pg=None, locations=locations, statistiche=[], abilita=[])
+    return render_template("pg_form.html", active="pg", pg=None, fazioni=db.get_all_fazioni_full(), sue=[],
+                           incarichi=[], statistiche=[], abilita=[])
 
 
 @app.route("/soggetti/<int:pg_id>", methods=["GET", "POST"])
@@ -811,21 +748,24 @@ def pg_dettaglio(pg_id):
             "oripatia_risposta_arti", "oripatia_prognosi", "oripatia_note", "stato",
         ])
         kwargs["sessione_corrente"] = int(request.form.get("sessione_corrente") or 0)
-        kwargs["location_attuale_id"] = _int_or_none(request.form.get("location_attuale_id"))
         kwargs["hp_correnti"] = _int_or_none(request.form.get("hp_correnti"))
         kwargs["hp_massimi"] = _int_or_none(request.form.get("hp_massimi"))
         kwargs["stadio_oripatia"] = max(0, min(4, int(request.form.get("stadio_oripatia") or 0)))
         db.aggiorna_pg(pg_id, **kwargs)
+        db.imposta_collegati("pg_fazioni", pg_id, _scelti("fazioni"))
         for key, val in request.form.items():
             if key.startswith("stat_") and val.isdigit():
                 stat_id = int(key[5:])
                 db.aggiorna_statistica_pg(stat_id, max(0, min(10, int(val))))
         flash("Personaggio aggiornato.")
         return redirect(url_for("pg_dettaglio", pg_id=pg_id))
-    locations = db.get_all_locations()
+    legami = db.get_collegati("quest_pg")
+    incarichi = [q for q in _solo_visibili(db.get_all_quest_full()) if any(s["id"] == pg_id for s in legami.get(q["id"], []))]
     statistiche = db.get_statistiche_pg(pg_id)
     abilita = db.get_abilita_pg(pg_id)
-    return render_template("pg_form.html", active="pg", pg=pg, locations=locations, statistiche=statistiche, abilita=abilita)
+    return render_template("pg_form.html", active="pg", pg=pg, fazioni=db.get_all_fazioni_full(),
+                           sue=db.get_collegati("pg_fazioni").get(pg_id, []), incarichi=incarichi,
+                           statistiche=statistiche, abilita=abilita)
 
 
 @app.route("/soggetti/<int:pg_id>/elimina", methods=["POST"])
@@ -905,7 +845,7 @@ def pg_elimina_abilita(pg_id, abilita_id):
     return redirect(url_for("pg_dettaglio", pg_id=pg_id))
 
 
-# --- MODALITÀ GIOCATRICE ---
+# --- VISTA GIOCATORI ---
 
 @app.route("/toggle-modalita-giocatrice", methods=["POST"])
 def toggle_modalita_giocatrice():

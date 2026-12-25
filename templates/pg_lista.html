@@ -16,12 +16,9 @@
                 <a href="{{ url_for('pg_dettaglio', pg_id=pg.id) }}" class="pg-entry__name">
                     {{ pg.nome or '(senza nome)' }}
                 </a>
-                {% if pg.classe or pg.razza %}
-                <span class="pg-entry__meta">
-                    {% if pg.classe %}{{ pg.classe }}{% endif %}
-                    {% if pg.classe and pg.razza %} · {% endif %}
-                    {% if pg.razza %}{{ pg.razza }}{% endif %}
-                </span>
+                {% set dati = [pg.classe, pg.razza] + (fazioni.get(pg.id, []) | map(attribute='nome') | list) %}
+                {% if dati | select | list %}
+                <span class="pg-entry__meta">{{ dati | select | join(' · ') }}</span>
                 {% endif %}
             </div>
             <div class="pg-entry__header-right">

@@ -15,7 +15,7 @@
     {% for q in quest_list %}
     <div class="card {% if q.stato == 'attiva' %}card--acceso{% endif %}">
         <h3 class="card__title"><a href="{{ url_for('dettaglio_quest', quest_id=q.id) }}">{{ q.nome }}</a></h3>
-        <p class="card__subtitle">{% if q.location_nome %}{{ q.location_nome }}{% endif %}</p>
+        <p class="card__subtitle">{% for e in episodi.get(q.id, []) %}Episodio {{ e.numero }}{{ ', ' if not loop.last }}{% endfor %}{{ ' · ' if q.location_nome and q.id in episodi }}{{ q.location_nome }}</p>
         {% if q.riassunto %}<p class="card__desc">{{ q.riassunto }}</p>{% endif %}
         <div class="card__footer">
             <span class="tag tag--{{ q.tipo }}">{{ q.tipo }}</span>
@@ -25,7 +25,7 @@
         <form method="post" action="{{ url_for('quest_toggle_visibile', quest_id=q.id) }}" class="card__visibile">
             <button type="submit" class="completata-toggle {% if q.visibile_giocatrice %}completata-toggle--attivo{% endif %}">
                 <span class="completata-toggle__check">{% if q.visibile_giocatrice %}✓{% endif %}</span>
-                {{ 'Mostrabile alla giocatrice' if q.visibile_giocatrice else 'Nascosto' }}
+                {{ 'Mostrabile ai giocatori' if q.visibile_giocatrice else 'Nascosto' }}
             </button>
         </form>
         {% endif %}

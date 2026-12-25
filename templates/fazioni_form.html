@@ -14,11 +14,6 @@
     </div>
 
     <div class="form-field">
-        <label for="nome_popolare">Nome popolare</label>
-        <input type="text" id="nome_popolare" name="nome_popolare" value="{{ fazione.nome_popolare if fazione else '' }}" placeholder="es. 'I Gravitisti'">
-    </div>
-
-    <div class="form-field">
         <label for="relazione_pg">Relazione col PG</label>
         <select id="relazione_pg" name="relazione_pg">
             {% for r in ['alleata', 'neutrale', 'ostile', 'sconosciuta'] %}

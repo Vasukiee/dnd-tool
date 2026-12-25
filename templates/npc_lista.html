@@ -17,9 +17,7 @@
     <div class="card" data-lettera="{{ n.nome[:1] }}">
         <h3 class="card__title"><a href="{{ url_for('dettaglio_npc', npc_id=n.id) }}">{{ n.nome }}</a></h3>
         <p class="card__subtitle">
-            {{ n.ruolo or 'ruolo non specificato' }}
-            {% if n.fazione_nome %} · {{ n.fazione_nome }}{% endif %}
-            {% if n.location_nome %} · {{ n.location_nome }}{% endif %}
+            {{ [n.fazione_nome, n.location_nome] | select | join(' · ') }}
         </p>
         {% if n.descrizione_breve %}
         <p class="card__desc">{{ n.descrizione_breve }}</p>
@@ -34,7 +32,7 @@
         <form method="post" action="{{ url_for('npc_toggle_visibile', npc_id=n.id) }}" class="card__visibile">
             <button type="submit" class="completata-toggle {% if n.visibile_giocatrice %}completata-toggle--attivo{% endif %}">
                 <span class="completata-toggle__check">{% if n.visibile_giocatrice %}✓{% endif %}</span>
-                {{ 'Mostrabile alla giocatrice' if n.visibile_giocatrice else 'Nascosto' }}
+                {{ 'Mostrabile ai giocatori' if n.visibile_giocatrice else 'Nascosto' }}
             </button>
         </form>
         {% endif %}

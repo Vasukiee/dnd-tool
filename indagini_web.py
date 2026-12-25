@@ -7,6 +7,7 @@ import indagini_motore as motore
 import indagini_partita as gioco
 import indagini_scene_db as sdb
 from indagini_partita import Conflitto
+from ritrovamenti_db import solo_di_ritrovamenti
 
 blueprint = Blueprint("indagini", __name__, url_prefix="/indagini")
 
@@ -15,7 +16,7 @@ blueprint = Blueprint("indagini", __name__, url_prefix="/indagini")
 # Pagine e moduli: gli errori diventano un messaggio nell'elenco, non JSON
 _PAGINE = {"lista", "editor", "pagina_scene", "regia", "nuova", "salva_dati", "elimina",
            "nuova_partita", "gioca", "rinomina_partita", "elimina_partita"}
-# La finestra trasmessa funziona anche in vista giocatrice: mostra solo ciò che
+# La finestra trasmessa funziona anche in vista giocatori: mostra solo ciò che
 # il gruppo ha scoperto (vedi indagini_live.py)
 _APERTE_A_TUTTI = {"live", "stato_live", "clic_live", "piazza_live", "conferma_live",
                    "inquadra_live", "fuoco_live", "chiudi_live", "immagine"}
@@ -192,7 +193,8 @@ def immagine_nodo(nodo_id):
 @blueprint.route("/immagini/<int:immagine_id>")
 def immagine(immagine_id):
     img = idb.get_immagine(immagine_id)
-    if img is None:
+    # Le foto dei ritrovamenti si aprono solo da lì, dove si controlla se sono visibili
+    if img is None or solo_di_ritrovamenti(immagine_id):
         raise idb.NonTrovato("Questa immagine non esiste più.")
     # Gli id non si riusano (AUTOINCREMENT), quindi il contenuto non cambia mai
     return Response(img["dati"], mimetype=img["mime"], headers={

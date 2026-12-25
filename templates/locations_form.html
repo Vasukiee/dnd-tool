@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_moduli.html" import scelte %}
 {% block title %}{% if location %}Modifica {{ location.nome }}{% else %}Nuovo luogo{% endif %} — Il Registro{% endblock %}
 {% block content %}
 
@@ -18,15 +19,7 @@
         <input type="text" id="tipo" name="tipo" value="{{ location.tipo if location else '' }}" placeholder="es. città, quartiere, dungeon, regione">
     </div>
 
-    <div class="form-field">
-        <label for="fazione_controllante_id">Fazione controllante</label>
-        <select id="fazione_controllante_id" name="fazione_controllante_id">
-            <option value="">— nessuna —</option>
-            {% for f in fazioni %}
-            <option value="{{ f.id }}" {% if location and location.fazione_controllante_id == f.id %}selected{% endif %}>{{ f.nome }}</option>
-            {% endfor %}
-        </select>
-    </div>
+    {{ scelte('fazioni', 'Fazioni presenti', fazioni, location.fazioni if location else [], 'Nessuna fazione registrata, per ora.') }}
 
     <div class="form-field">
         <label for="descrizione_breve">Descrizione breve</label>

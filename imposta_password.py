@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Imposta la password master per il toggle modalità giocatrice."""
+"""Imposta la password master per il toggle vista Master."""
 import getpass
 from werkzeug.security import generate_password_hash
 import db
@@ -14,6 +14,7 @@ def main():
     if pwd != conferma:
         print("Errore: le password non coincidono.")
         return
+    db.applica_schema()     # il database può non esserci ancora
     db.set_password_master(generate_password_hash(pwd))
     print("Password impostata.")
 

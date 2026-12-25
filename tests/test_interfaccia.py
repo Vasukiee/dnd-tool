@@ -10,7 +10,7 @@ import indagini_db as idb
 import indagini_partita
 from conftest import RADICE
 
-ELENCHI = ["/", "/npc", "/fazioni", "/locations", "/quest", "/eventi", "/fatti", "/soggetti", "/copioni", "/audio"]
+ELENCHI = ["/", "/npc", "/fazioni", "/locations", "/quest", "/eventi", "/ritrovamenti/", "/soggetti", "/copioni", "/audio"]
 
 
 @pytest.mark.parametrize("giocatrice", [False, True])

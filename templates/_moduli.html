@@ -1,0 +1,16 @@
+{# Pezzi comuni ai moduli #}
+
+{# Più scelte da un elenco. scelti: gli elementi già collegati; vuoto: cosa dire se l'elenco non ha voci #}
+{% macro scelte(campo, titolo, elenco, scelti, vuoto) %}
+{% set presi = scelti | map(attribute='id') | list %}
+<fieldset class="form-field scelte">
+    <legend class="form-label">{{ titolo }}</legend>
+    {% for e in elenco %}
+    <label><input type="checkbox" name="{{ campo }}" value="{{ e.id }}" {% if e.id in presi %}checked{% endif %}><span>{{ nome_episodio(e) if e.numero is defined else e.nome or '(senza nome)' }}</span></label>
+    {% else %}
+    <p class="tenue">{{ vuoto }}</p>
+    {% endfor %}
+</fieldset>
+{% endmacro %}
+
+{% macro nome_episodio(e) %}Episodio {{ e.numero }}{% if e.titolo %}: {{ e.titolo }}{% endif %}{% endmacro %}

@@ -20,7 +20,6 @@ def main():
     # ============================================================
     db.upsert_fazione(
         "Gilda dei Mercanti",
-        nome_popolare="I Mercanti",
         ideologia="Controllo delle rotte commerciali e delle risorse strategiche. "
                   "Sostengono che la prosperità collettiva passi per l'ordine economico "
                   "centralizzato. In pratica, difendono i propri monopoli.",
@@ -33,7 +32,6 @@ def main():
 
     db.upsert_fazione(
         "Alleanza Popolare",
-        nome_popolare="I Liberi",
         ideologia="Mutuo soccorso e accesso diretto alle risorse, senza intermediari. "
                   "Rete informale di artigiani, commercianti indipendenti e lavoratori "
                   "che si organizzano per aggirare i monopoli della Gilda.",
@@ -59,23 +57,22 @@ def main():
     # ============================================================
     # LOCATIONS
     # ============================================================
-    db.upsert_location(
+    location_id = db.upsert_location(
         "Crocevia",
         tipo="città/hub commerciale",
         descrizione_breve="Nodo centrale della regione. Qui convergono le rotte "
                           "commerciali principali, il mercato coperto e la sede "
                           "locale della Gilda. Il PG opera da qui.",
-        fazione_controllante_id=fazione_gilda_id,
         stato_attuale="Tensione latente dopo la scomparsa del corriere dell'Alleanza.",
     )
+    db.imposta_collegati("locations_fazioni", location_id, [fazione_gilda_id])
 
-    db.upsert_location(
+    location_id = db.upsert_location(
         "Fortezza del Consiglio",
         tipo="fortezza/sede istituzionale",
         descrizione_breve="Sede del potere centrale della Gilda dei Mercanti. "
                           "Accesso ristretto, sorveglianza costante. "
                           "Architettura imponente, deliberatamente intimidatoria.",
-        fazione_controllante_id=fazione_gilda_id,
     )
 
     db.upsert_location(
@@ -86,6 +83,7 @@ def main():
                           "informali più dense. Vita dura, solidarietà reale.",
         fazione_controllante_id=fazione_alleanza_id,
     )
+    db.imposta_collegati("locations_fazioni", location_id, [fazione_gilda_id])
 
     conn = db.get_connection()
     cur = conn.cursor()
@@ -107,9 +105,8 @@ def main():
     # ============================================================
     # NPC
     # ============================================================
-    npc_marta_id = db.upsert_npc(
+    db.upsert_npc(
         "Marta Sellai",
-        ruolo="alleata del PG, mercante indipendente",
         fazione_id=None,
         location_attuale_id=loc_crocevia_id,
         stato="vivo",
@@ -122,9 +119,8 @@ def main():
         ultima_apparizione_sessione=1,
     )
 
-    npc_aldren_id = db.upsert_npc(
+    db.upsert_npc(
         "Consigliere Aldren",
-        ruolo="funzionario della Gilda, antagonista minore",
         fazione_id=fazione_gilda_id,
         location_attuale_id=loc_fortezza_id,
         stato="vivo",
@@ -138,9 +134,8 @@ def main():
         ultima_apparizione_sessione=1,
     )
 
-    npc_edo_id = db.upsert_npc(
+    db.upsert_npc(
         "Edo",
-        ruolo="contatto dell'Alleanza, informatore",
         fazione_id=fazione_alleanza_id,
         location_attuale_id=loc_quartiere_id,
         stato="vivo",
@@ -170,9 +165,6 @@ def main():
         sessione_inizio=1,
     )
 
-    db.link_npc_quest(quest_id, npc_marta_id, ruolo_nella_quest="fonte attendibile/punto di partenza")
-    db.link_npc_quest(quest_id, npc_aldren_id, ruolo_nella_quest="fonte parziale/possibile coinvolto")
-    db.link_npc_quest(quest_id, npc_edo_id, ruolo_nella_quest="contatto Alleanza/motivazione")
 
     # ============================================================
     # EVENTO DI APERTURA
@@ -188,7 +180,7 @@ def main():
     # ============================================================
     # STATO INIZIALE DEL PG
     # ============================================================
-    db.set_pg_stato(
+    pg_id = db.crea_pg(
         nome="",
         condizione_fisica="integra, nessuna condizione particolare",
         ferite_attive="",
@@ -196,9 +188,9 @@ def main():
         risorse="Risorse limitate",
         abilita_acquisite="",
         sessione_corrente=1,
-        location_attuale_id=loc_crocevia_id,
         note="",
     )
+    db.imposta_collegati("quest_pg", quest_id, [pg_id])
 
     print("\nPopolamento completato:")
     print("  - 2 fazioni (Gilda dei Mercanti, Alleanza Popolare)")

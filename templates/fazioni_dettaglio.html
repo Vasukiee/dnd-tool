@@ -8,7 +8,7 @@
 <article class="dossier" data-lettera="{{ fazione.nome.strip()[:1] }}">
 <header class="dossier__testa">
     <div>
-        <p class="page-eyebrow">{{ fazione.nome_popolare or 'Fazione' }}</p>
+        <p class="page-eyebrow">Fazione</p>
         <h1 class="dossier__nome {{ 'dossier__nome--lungo' if fazione.nome | length > 22 }}">{{ fazione.nome }}</h1>
         <p class="page-meta"><span class="tag tag--{{ fazione.relazione_pg }}">{{ fazione.relazione_pg }}</span>{% if not fazione.attiva %} <span class="tag tag--morto">disciolta</span>{% endif %}</p>
     </div>
@@ -26,6 +26,20 @@
 </dl>
 {{ testo('Ideologia', fazione.ideologia) }}
 
+{% if fazione.soggetti %}
+<section class="detail-section">
+    <h2 class="detail-section__label">Soggetti</h2>
+    <div class="related-list">
+        {% for p in fazione.soggetti %}
+        <a class="related-item" href="{{ url_for('pg_dettaglio', pg_id=p.id) }}">
+            <span>{{ p.nome or '(senza nome)' }}</span>
+            <span class="tag tag--{{ p.stato }}">{{ p.stato }}</span>
+        </a>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
+
 {% if fazione.membri %}
 <section class="detail-section">
     <h2 class="detail-section__label">Membri noti</h2>
@@ -40,11 +54,11 @@
 </section>
 {% endif %}
 
-{% if fazione.territori %}
+{% if fazione.luoghi %}
 <section class="detail-section">
-    <h2 class="detail-section__label">Territori controllati</h2>
+    <h2 class="detail-section__label">Luoghi in cui è presente</h2>
     <div class="related-list">
-        {% for t in fazione.territori %}
+        {% for t in fazione.luoghi %}
         <a class="related-item" href="{{ url_for('dettaglio_location', location_id=t.id) }}">
             <span>{{ t.nome }}</span>
         </a>

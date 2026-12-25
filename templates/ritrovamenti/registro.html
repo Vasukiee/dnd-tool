@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% from "_dossier.html" import quando %}
+{% block title %}Ritrovamenti — Il Registro{% endblock %}
+{% block content %}
+
+<div class="page-header">
+    <p class="page-eyebrow">Oggetti recuperati sul campo</p>
+    <h1 class="page-title">Ritrovamenti</h1>
+    {% if not modalita_giocatrice %}
+    <div class="page-header__azioni">
+        <a class="btn" href="{{ url_for('ritrovamenti.nuovo') }}">+ Nuovo ritrovamento</a>
+    </div>
+    {% endif %}
+</div>
+
+{% if voci %}
+<ol class="rit-registro">
+    {% for r in voci %}
+    <li>
+        <a class="rit-voce" href="{{ url_for('ritrovamenti.fascicolo', ritrovamento_id=r.id) }}">
+            <span class="rit-voce__foto">
+                {% if r.immagine_id %}<img src="{{ url_for('ritrovamenti.foto', ritrovamento_id=r.id, v=r.immagine_id) }}" alt="" loading="lazy">
+                {% else %}Nessuna immagine{% endif %}
+            </span>
+            <span class="rit-voce__testo">
+                <small><b>{{ r.codice }}</b>{{ quando(r) }}{% if r.location_nome %}, {{ r.location_nome }}{% endif %}</small>
+                <strong>{{ html_riga(r.nome) }}</strong>
+                {% if r.descrizione_breve %}<span>{{ html_riga(r.descrizione_breve) }}</span>{% endif %}
+            </span>
+            <span class="rit-voce__lato">
+                {% if not modalita_giocatrice and not r.visibile_giocatrice %}<span class="tag">Nascosto</span>{% endif %}
+                <span class="rit-voce__apri">Apri</span>
+            </span>
+        </a>
+    </li>
+    {% endfor %}
+</ol>
+{% else %}
+<div class="empty-state">
+    <p class="empty-state__title">Nessun ritrovamento, per ora.</p>
+    {% if not modalita_giocatrice %}<p>Ogni oggetto trovato avrà qui la sua voce e il suo fascicolo.</p>{% endif %}
+</div>
+{% endif %}
+
+{% endblock %}

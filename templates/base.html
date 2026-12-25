@@ -23,7 +23,7 @@
     <header class="stato">
         <a class="stato__nome" href="{{ url_for('home') }}">Il Registro</a>
         <form method="post" action="{{ url_for('toggle_modalita_giocatrice') }}" class="modalita-toggle" data-attiva="{{ 'true' if modalita_giocatrice else 'false' }}">
-            <button type="submit" class="stato__btn" title="{{ 'Mostra sezioni da master' if modalita_giocatrice else 'Nascondi sezioni da master' }}">{{ icona('chiuso' if modalita_giocatrice else 'aperto') }}{{ 'Vista giocatrice' if modalita_giocatrice else 'Vista Master' }}</button>
+            <button type="submit" class="stato__btn" title="{{ 'Mostra sezioni da master' if modalita_giocatrice else 'Nascondi sezioni da master' }}">{{ icona('chiuso' if modalita_giocatrice else 'aperto') }}{{ 'Vista giocatori' if modalita_giocatrice else 'Vista Master' }}</button>
             {% if active == 'home' %}<button type="button" class="stato__btn stato__btn--moto" id="moto-btn" title="Il menu segue il mouse"><span data-moto="si">{{ icona('fermo') }}Ferma il menu</span><span data-moto="no" hidden>{{ icona('moto') }}Muovi il menu</span></button>{% endif %}
             <button type="button" class="stato__btn" id="palette-btn" title="Personalizza colori">{{ icona('colori') }}Colori</button>
         </form>
@@ -40,7 +40,7 @@
         {% for chiave, pagina, nome in [
             ('home', 'home', 'Sommario'), ('indagini', 'indagini.lista', 'Indagini'), ('copioni', 'copioni_indice', 'Copioni'),
             ('audio', 'audio_lista', 'Audio'), ('quest', 'lista_quest', 'Incarichi'), ('eventi', 'lista_eventi', 'Cronaca'),
-            ('fatti', 'lista_fatti', 'Verità'), ('pg', 'pg_lista_page', 'Soggetti'), ('npc', 'lista_npc', 'Personaggi'),
+            ('ritrovamenti', 'ritrovamenti.registro', 'Ritrovamenti'), ('pg', 'pg_lista_page', 'Soggetti'), ('npc', 'lista_npc', 'Personaggi'),
             ('fazioni', 'lista_fazioni', 'Fazioni'), ('locations', 'lista_locations', 'Luoghi'),
         ] %}
         <a class="barra__voce {% if active == chiave %}active{% endif %}" {% if active == chiave %}aria-current="page"{% endif %} data-e="{{ chiave }}" href="{{ url_for(pagina) }}"><span class="emblema"></span>{{ nome }}</a>
@@ -59,7 +59,7 @@
 </div>
 <script>
 (function () {
-    /* ---- toggle modalità giocatrice ---- */
+    /* ---- toggle vista giocatori ---- */
     var form = document.querySelector(".modalita-toggle");
     if (form) {
         form.addEventListener("submit", function (e) {

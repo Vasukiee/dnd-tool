@@ -14,11 +14,6 @@
     </div>
 
     <div class="form-field">
-        <label for="ruolo">Ruolo</label>
-        <input type="text" id="ruolo" name="ruolo" value="{{ npc.ruolo if npc else '' }}" placeholder="es. informatore, antagonista minore, fornitore">
-    </div>
-
-    <div class="form-field">
         <label for="stato">Stato</label>
         <select id="stato" name="stato">
             {% for s in ['vivo', 'morto', 'disperso', 'sconosciuto'] %}

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_dossier.html" import laterale, cella, testo %}
+{% from "_moduli.html" import nome_episodio %}
 {% block title %}{{ quest.nome }} — Il Registro{% endblock %}
 {% block main_class %}main--dossier{% endblock %}
 {% block content %}
@@ -14,7 +15,6 @@
     </div>
     <div class="actions-row">
     <a class="btn" href="{{ url_for('edita_quest', quest_id=quest.id) }}">Modifica</a>
-    <a class="btn btn--ghost" href="{{ url_for('collega_npc_quest', quest_id=quest.id) }}">Collega personaggio</a>
     <form method="POST" action="{{ url_for('elimina_quest', quest_id=quest.id) }}" onsubmit="return confirm('Eliminare definitivamente questo incarico dal registro?');">
         <button type="submit" class="btn btn--danger">Elimina</button>
     </form>
@@ -23,29 +23,22 @@
 
 <dl class="celle">
     {{ cella('Luogo', quest.location_nome) }}
+    <div><dt>{{ 'Episodio' if quest.episodi | length == 1 else 'Episodi' }}</dt><dd>{% for e in quest.episodi %}<a href="{{ url_for('lista_eventi', vista='episodi', aperto=e.id) }}">{{ nome_episodio(e) }}</a>{{ ', ' if not loop.last }}{% else %}—{% endfor %}</dd></div>
     {{ cella('Sessione di inizio', quest.sessione_inizio) }}
     {{ cella('Sessione di fine', quest.sessione_fine) }}
 </dl>
 {{ testo('Situazione', quest.riassunto) }}
 {{ testo('Obiettivo', quest.obiettivo_attuale) }}
 
-{% if quest.npc_coinvolti %}
+{% if quest.soggetti %}
 <section class="detail-section">
-    <h2 class="detail-section__label">Personaggi coinvolti</h2>
+    <h2 class="detail-section__label">Soggetti coinvolti</h2>
     <div class="related-list">
-        {% for n in quest.npc_coinvolti %}
-        <div class="related-item">
-            <a href="{{ url_for('dettaglio_npc', npc_id=n.id) }}" class="related-item__link">
-                <span>{{ n.nome }} {% if n.ruolo_nella_quest %}<span class="tenue">({{ n.ruolo_nella_quest }})</span>{% endif %}</span>
-                <span class="tag tag--{{ n.stato }}">{{ n.stato }}</span>
-            </a>
-            {% if not modalita_giocatrice %}
-            <form method="POST" action="{{ url_for('scollega_npc_da_quest', quest_id=quest.id, npc_id=n.id) }}"
-                  onsubmit="return confirm('Rimuovere il collegamento tra {{ n.nome }} e questo incarico?');">
-                <button type="submit" class="btn btn--ghost btn--piccolo">Scollega</button>
-            </form>
-            {% endif %}
-        </div>
+        {% for p in quest.soggetti %}
+        <a class="related-item" href="{{ url_for('pg_dettaglio', pg_id=p.id) }}">
+            <span>{{ p.nome or '(senza nome)' }}</span>
+            <span class="tag tag--{{ p.stato }}">{{ p.stato }}</span>
+        </a>
         {% endfor %}
     </div>
 </section>

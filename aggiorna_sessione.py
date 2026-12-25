@@ -31,9 +31,8 @@ def menu_principale():
         "Aggiungi/aggiorna location",
         "Aggiungi/aggiorna fazione",
         "Aggiungi/aggiorna quest",
-        "Collega un NPC a una quest",
+        "Collega un soggetto a una quest",
         "Aggiorna stato del PG",
-        "Aggiungi fatto accertato",
         "Esci",
     ]
     for i, a in enumerate(azioni, 1):
@@ -63,9 +62,19 @@ def azione_evento():
     print("Evento registrato.")
 
 
+def _cerca(tabella, nome):
+    """L'id della prima voce che contiene quel nome, o None."""
+    if not nome:
+        return None
+    trovate = db._leggi(f"SELECT id FROM {tabella} WHERE nome LIKE ?", (f"%{nome}%",))
+    if not trovate:
+        print(f"  ('{nome}' non trovato, ignorato)")
+        return None
+    return trovate[0]["id"]
+
+
 def azione_npc():
     nome = chiedi("Nome NPC (nuovo o esistente)")
-    ruolo = chiedi("Ruolo (opzionale, invio per non modificare)")
     stato = chiedi("Stato (vivo/morto/disperso/sconosciuto, invio per non modificare)")
     location_nome = chiedi("Location attuale (opzionale, invio per non modificare)")
     relazione_pg = chiedi("Relazione col PG (opzionale, invio per non modificare)")
@@ -73,7 +82,6 @@ def azione_npc():
     note_caratteriali = chiedi("Note caratteriali / tic verbali (opzionale, invio per non modificare)")
 
     kwargs = {}
-    if ruolo: kwargs["ruolo"] = ruolo
     if stato: kwargs["stato"] = stato
     if relazione_pg: kwargs["relazione_pg"] = relazione_pg
     if descrizione: kwargs["descrizione_breve"] = descrizione
@@ -94,38 +102,27 @@ def azione_location():
     tipo = chiedi("Tipo (città/quartiere/dungeon/regione..., invio per non modificare)")
     descrizione = chiedi("Descrizione breve (invio per non modificare)")
     stato_attuale = chiedi("Stato attuale (invio per non modificare)")
-    fazione_nome = chiedi("Fazione controllante (opzionale, invio per non modificare)")
+    fazione_nome = chiedi("Fazione presente da aggiungere (opzionale)")
 
     kwargs = {}
     if tipo: kwargs["tipo"] = tipo
     if descrizione: kwargs["descrizione_breve"] = descrizione
     if stato_attuale: kwargs["stato_attuale"] = stato_attuale
-    if fazione_nome:
-        conn = db.get_connection()
-        cur = conn.cursor()
-        cur.execute("SELECT id FROM fazioni WHERE nome LIKE ?", (f"%{fazione_nome}%",))
-        row = cur.fetchone()
-        cur.close()
-        conn.close()
-        if row:
-            kwargs["fazione_controllante_id"] = row["id"]
-        else:
-            print(f"  (fazione '{fazione_nome}' non trovata, ignorata)")
-
-    db.upsert_location(nome, **kwargs)
+    location_id = db.upsert_location(nome, **kwargs)
+    fazione_id = _cerca("fazioni", fazione_nome)
+    if fazione_id:
+        db.aggiungi_collegato("locations_fazioni", location_id, fazione_id)
     print(f"Location '{nome}' salvata/aggiornata.")
 
 
 def azione_fazione():
     nome = chiedi("Nome fazione (nuova o esistente)")
-    nome_popolare = chiedi("Nome popolare (invio per non modificare)")
     ideologia = chiedi("Ideologia/principio guida (invio per non modificare)")
     territorio = chiedi("Territorio (invio per non modificare)")
     relazione_pg = chiedi_opzioni("Relazione col PG", ["alleata", "neutrale", "ostile", "sconosciuta"], default="neutrale")
     stato_attuale = chiedi("Stato attuale nella trama (invio per non modificare)")
 
     kwargs = {"relazione_pg": relazione_pg}
-    if nome_popolare: kwargs["nome_popolare"] = nome_popolare
     if ideologia: kwargs["ideologia"] = ideologia
     if territorio: kwargs["territorio"] = territorio
     if stato_attuale: kwargs["stato_attuale"] = stato_attuale
@@ -141,6 +138,7 @@ def azione_quest():
     riassunto = chiedi("Riassunto/stato attuale fattuale (invio per non modificare)")
     obiettivo = chiedi("Obiettivo attuale per il PG (invio per non modificare)")
     location_nome = chiedi("Location collegata (opzionale, invio per non modificare)")
+    episodio = chiedi("Numero di un episodio in cui si svolge (opzionale)")
 
     kwargs = {"tipo": tipo, "stato": stato}
     if riassunto: kwargs["riassunto"] = riassunto
@@ -153,31 +151,21 @@ def azione_quest():
             print(f"  (location '{location_nome}' non trovata, ignorata)")
 
     quest_id = db.upsert_quest(nome, **kwargs)
+    if episodio:
+        episodio_id = {str(e["numero"]): e["id"] for e in db.get_all_episodi()}.get(episodio)
+        if episodio_id:
+            db.aggiungi_collegato("quest_episodi", quest_id, episodio_id)
+        else:
+            print(f"  (episodio {episodio} non trovato, ignorato)")
     print(f"Quest '{nome}' salvata/aggiornata (id {quest_id}).")
 
 
-def azione_link_npc_quest():
-    nome_quest = chiedi("Nome quest")
-    conn = db.get_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT id FROM quest WHERE nome LIKE ?", (f"%{nome_quest}%",))
-    quest_row = cur.fetchone()
-    if not quest_row:
-        print(f"  Quest '{nome_quest}' non trovata.")
-        cur.close()
-        conn.close()
-        return
-    nome_npc = chiedi("Nome NPC")
-    cur.execute("SELECT id FROM npc WHERE nome LIKE ?", (f"%{nome_npc}%",))
-    npc_row = cur.fetchone()
-    cur.close()
-    conn.close()
-    if not npc_row:
-        print(f"  NPC '{nome_npc}' non trovato.")
-        return
-    ruolo = chiedi("Ruolo dell'NPC in questa quest (es. obiettivo/alleato/informatore/ostacolo)")
-    db.link_npc_quest(quest_row["id"], npc_row["id"], ruolo_nella_quest=ruolo)
-    print(f"Collegato '{nome_npc}' alla quest '{nome_quest}'.")
+def azione_link_soggetto_quest():
+    quest_id = _cerca("quest", chiedi("Nome quest"))
+    pg_id = quest_id and _cerca("pg_stato", chiedi("Nome del soggetto"))
+    if pg_id:
+        db.aggiungi_collegato("quest_pg", quest_id, pg_id)
+        print("Soggetto collegato alla quest.")
 
 
 def azione_pg_stato():
@@ -207,7 +195,7 @@ def azione_pg_stato():
     risorse = chiedi("Risorse/valuta (invio per non modificare)")
     abilita = chiedi("Abilità acquisite (invio per non modificare)")
     sessione = chiedi("Sessione corrente (numero, invio per non modificare)")
-    location_nome = chiedi("Location attuale (invio per non modificare)")
+    fazione_nome = chiedi("Fazione di appartenenza da aggiungere (opzionale)")
 
     kwargs = {}
     if nome: kwargs["nome"] = nome
@@ -217,35 +205,20 @@ def azione_pg_stato():
     if risorse: kwargs["risorse"] = risorse
     if abilita: kwargs["abilita_acquisite"] = abilita
     if sessione: kwargs["sessione_corrente"] = int(sessione)
-    if location_nome:
-        loc = db.get_location_by_nome(location_nome)
-        if loc:
-            kwargs["location_attuale_id"] = loc["id"]
-        else:
-            print(f"  (location '{location_nome}' non trovata, ignorata)")
+    fazione_id = _cerca("fazioni", fazione_nome)
 
-    if not kwargs:
+    if not kwargs and not fazione_id:
         print("Nessuna modifica inserita, niente da salvare.")
         return
 
     if pg_id is None:
-        db.crea_pg(**kwargs)
+        pg_id = db.crea_pg(**{"sessione_corrente": 0, **kwargs})
         print("Personaggio creato.")
     else:
         db.aggiorna_pg(pg_id, **kwargs)
         print("Stato del PG aggiornato.")
-
-
-def azione_fatto():
-    descrizione = chiedi("Descrizione del fatto accertato")
-    sessione = chiedi("Sessione in cui è stato scoperto (opzionale)")
-    rilevanza = chiedi_opzioni("Rilevanza", ["alta", "media", "bassa"], default="media")
-    db.add_fatto_accertato(
-        descrizione,
-        sessione=int(sessione) if sessione else None,
-        rilevanza=rilevanza
-    )
-    print("Fatto accertato registrato.")
+    if fazione_id:
+        db.aggiungi_collegato("pg_fazioni", pg_id, fazione_id)
 
 
 AZIONI = {
@@ -254,16 +227,15 @@ AZIONI = {
     "3": azione_location,
     "4": azione_fazione,
     "5": azione_quest,
-    "6": azione_link_npc_quest,
+    "6": azione_link_soggetto_quest,
     "7": azione_pg_stato,
-    "8": azione_fatto,
 }
 
 
 def main():
     while True:
         scelta = menu_principale()
-        if scelta == "9" or scelta.lower() in ("esci", "exit", "q"):
+        if scelta == "8" or scelta.lower() in ("esci", "exit", "q"):
             print("A presto.")
             break
         funzione = AZIONI.get(scelta)
