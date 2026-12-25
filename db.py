@@ -939,6 +939,33 @@ def upsert_quest(nome, **kwargs):
     return quest_id
 
 
+class NomeNonValido(ValueError):
+    """Il messaggio è già scritto per chi usa la pagina."""
+
+
+def aggiorna_scheda(tabella, id_, nome, **kwargs):
+    """Modifica un personaggio, una fazione o un luogo che esiste già, anche nel nome.
+    (Le funzioni upsert_ cercano per nome: con un nome nuovo creerebbero un doppione.)"""
+    if tabella not in {"npc", "fazioni", "locations"}:
+        raise ValueError(f"Tabella non consentita: {tabella}")
+    nome = nome.strip()
+    if not nome:
+        raise NomeNonValido("Serve un nome.")
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            omonime = [r["id"] for r in conn.execute(f"SELECT id FROM {tabella} WHERE TRIM(nome) = ?", (nome,))]
+            if id_ not in omonime:      # il nome cambia; se resta uguale si salva sempre, anche con un'omonima
+                if omonime:
+                    raise NomeNonValido(f"C'è già un'altra scheda con il nome «{nome}»: scegline uno diverso.")
+                kwargs["nome"] = nome
+            if kwargs:
+                conn.execute(f"UPDATE {tabella} SET {', '.join(f'{k} = ?' for k in kwargs)} WHERE id = ?", (*kwargs.values(), id_))
+    finally:
+        conn.close()
+
+
 def aggiorna_quest(quest_id, nome, **kwargs):
     conn = get_connection()
     cur = conn.cursor()

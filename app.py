@@ -278,9 +278,13 @@ def edita_npc(npc_id):
         kwargs["location_attuale_id"] = _int_or_none(request.form.get("location_attuale_id"))
         kwargs["livello_contaminazione"] = int(request.form.get("livello_contaminazione") or 0)
         kwargs["ultima_apparizione_sessione"] = _int_or_none(request.form.get("ultima_apparizione_sessione"))
-        db.upsert_npc(request.form["nome"], **kwargs)
-        flash(f"Personaggio '{request.form['nome']}' aggiornato.")
-        return redirect(url_for("dettaglio_npc", npc_id=npc_id))
+        try:
+            db.aggiorna_scheda("npc", npc_id, request.form["nome"], **kwargs)
+            flash(f"Personaggio '{request.form['nome']}' aggiornato.")
+            return redirect(url_for("dettaglio_npc", npc_id=npc_id))
+        except db.NomeNonValido as errore:
+            flash(str(errore))
+            npc = {**npc, **kwargs, "nome": request.form["nome"]}       # ciò che si è scritto resta nel modulo
 
     fazioni = db.get_all_fazioni_full()
     locations = db.get_all_locations()
@@ -345,9 +349,13 @@ def edita_fazione(fazione_id):
         kwargs = _kwargs_da_form(request.form, ["ideologia", "territorio", "stato_attuale", "note"])
         kwargs["relazione_pg"] = request.form.get("relazione_pg", "neutrale")
         kwargs["attiva"] = int(request.form.get("attiva", 1))
-        db.upsert_fazione(request.form["nome"], **kwargs)
-        flash(f"Fazione '{request.form['nome']}' aggiornata.")
-        return redirect(url_for("dettaglio_fazione", fazione_id=fazione_id))
+        try:
+            db.aggiorna_scheda("fazioni", fazione_id, request.form["nome"], **kwargs)
+            flash(f"Fazione '{request.form['nome']}' aggiornata.")
+            return redirect(url_for("dettaglio_fazione", fazione_id=fazione_id))
+        except db.NomeNonValido as errore:
+            flash(str(errore))
+            fazione = {**fazione, **kwargs, "nome": request.form["nome"]}
 
     return render_template("fazioni_form.html", active="fazioni", fazione=fazione)
 
@@ -409,9 +417,14 @@ def edita_location(location_id):
 
     if request.method == "POST":
         kwargs = _kwargs_da_form(request.form, ["tipo", "descrizione_breve", "stato_attuale", "note"])
-        db.imposta_collegati("locations_fazioni", db.upsert_location(request.form["nome"], **kwargs), _scelti("fazioni"))
-        flash(f"Luogo '{request.form['nome']}' aggiornato.")
-        return redirect(url_for("dettaglio_location", location_id=location_id))
+        try:
+            db.aggiorna_scheda("locations", location_id, request.form["nome"], **kwargs)
+            db.imposta_collegati("locations_fazioni", location_id, _scelti("fazioni"))
+            flash(f"Luogo '{request.form['nome']}' aggiornato.")
+            return redirect(url_for("dettaglio_location", location_id=location_id))
+        except db.NomeNonValido as errore:
+            flash(str(errore))
+            location = {**location, **kwargs, "nome": request.form["nome"], "fazioni": [{"id": i} for i in _scelti("fazioni")]}
 
     fazioni = db.get_all_fazioni_full()
     return render_template("locations_form.html", active="locations", location=location, fazioni=fazioni)
