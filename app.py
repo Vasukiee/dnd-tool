@@ -552,7 +552,7 @@ def _episodio_scelto(valore):
 
 def _torna_in_cronaca(episodio_id=None):
     """Riapre l'episodio su cui si stava lavorando (0: gli eventi senza episodio)."""
-    return redirect(url_for("lista_eventi", aperto=episodio_id or 0, _anchor=f"episodio-{episodio_id or 0}"))
+    return redirect(url_for("lista_eventi", aperto=episodio_id or 0))
 
 
 @app.route("/eventi")
@@ -560,11 +560,17 @@ def lista_eventi():
     eventi, episodi = db.get_all_eventi(), db.get_all_episodi()
     if request.args.get("vista") in _VISTE_CRONACA:
         session["cronaca"] = request.args["vista"]
-    vista = session.get("cronaca") or ("episodi" if episodi else "sessioni")
-    gruppi = cronaca.per_episodi(eventi, episodi) if vista == "episodi" else cronaca.per_sessioni(eventi)
-    return render_template("eventi_lista.html", active="eventi", vista=vista, gruppi=gruppi, episodi=episodi,
-                           aperto=_int_or_none(request.args.get("aperto")),
-                           prossimo=episodi[0]["numero"] + 1 if episodi else 1,
+    vista = session.get("cronaca", "episodi") if episodi else "sessioni"
+    archivio = cronaca.per_episodi(eventi, episodi)
+    scelto = None
+    if vista == "episodi":      # quello su cui si lavorava, o il più recente
+        aperto = _int_or_none(request.args.get("aperto"))
+        scelto = next((g for g in archivio if (g["id"] or 0) == aperto), archivio[0])
+        eventi = [e for e in eventi if e["episodio_id"] == scelto["id"]]
+    return render_template("eventi_lista.html", active="eventi", archivio=archivio, scelto=scelto, episodi=episodi,
+                           sessioni=cronaca.per_sessioni(eventi), quanti=len(eventi),
+                           ultima=max((e["data_inserimento"] or "" for e in eventi), default=""),
+                           prossimo=episodi[0]["numero"] + 1 if episodi else 1, data_breve=cronaca.data_breve,
                            copioni_aperti={s["codice"] for s in _copioni_visibili()}, codice=copioni.codice)
 
 
@@ -639,19 +645,20 @@ def sposta_sessione():
     return redirect(url_for("lista_eventi"))
 
 
-def _salva_episodio(salva, messaggio):
+def _salva_episodio(salva, messaggio, episodio_id=None):
+    """salva(numero, titolo) restituisce l'id di un episodio nuovo; per uno che c'è già serve episodio_id."""
     numero = _numero(request.form.get("numero"))
     if numero is None:
         flash("Il numero dell'episodio deve essere da 1 in su.")
     else:
         try:
-            salva(numero, request.form.get("titolo", "").strip())
+            episodio_id = salva(numero, request.form.get("titolo", "").strip()) or episodio_id
             flash(messaggio)
         except db.NumeroOccupato:
             flash(f"C'è già un episodio {numero}.")
         except copioni.NumeroNonValido as errore:
             flash(f"L'episodio non ha cambiato numero. {errore}")
-    return redirect(url_for("lista_eventi"))
+    return redirect(url_for("lista_eventi", aperto=episodio_id))
 
 
 @app.route("/episodi/nuovo", methods=["POST"])
@@ -674,7 +681,7 @@ def modifica_episodio(episodio_id):
             raise
         for vecchio, nuovo in spostati.items():
             db.rinumera_sessione_copione(vecchio, nuovo)
-    return _salva_episodio(salva, "Episodio aggiornato.")
+    return _salva_episodio(salva, "Episodio aggiornato.", episodio_id)
 
 
 @app.route("/episodi/<int:episodio_id>/elimina", methods=["POST"])

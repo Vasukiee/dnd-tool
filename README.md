@@ -164,7 +164,8 @@ python3 aggiorna_sessione.py
   le ultime dieci. Per tornare indietro, ad app chiusa, copiane una al posto di
   `dati/campagna.db`. Ogni tanto conservane una anche fuori da questo computer.
 - **Cronaca**: ogni evento sta in un episodio (facoltativo) e in una sessione. Si
-  legge *Per episodi* o *Per sessioni*. Il conto delle sessioni può continuare o
+  legge come un rapporto post-operazione: a sinistra si sceglie l'episodio, o *Tutte
+  le sessioni*; dentro una sessione gli eventi vanno dal primo all'ultimo. Il conto delle sessioni può continuare o
   ripartire da 1 a ogni episodio. *Sposta sessione* cambia episodio o numero a tutti
   gli eventi di una sessione; eliminare un episodio non elimina i suoi eventi.
 - **Modalità giocatrice**: la dashboard ha un toggle che nasconde NPC, location

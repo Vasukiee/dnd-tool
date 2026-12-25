@@ -3,7 +3,16 @@ arrivano già in ordine, dal più recente (vedi db.get_all_eventi).
 
 Una sessione è la coppia (episodio, numero): così "Sessione 1" può esistere in
 ogni episodio."""
+from datetime import datetime, timezone
 from itertools import groupby
+
+
+def data_breve(valore):
+    """La data di inserimento, che il database tiene in UTC, come 13/12/2026. Vuota se manca."""
+    try:
+        return datetime.fromisoformat(valore).replace(tzinfo=timezone.utc).astimezone().strftime("%d/%m/%Y")
+    except (TypeError, ValueError):
+        return ""
 
 
 def per_sessioni(eventi):
